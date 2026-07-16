@@ -1,9 +1,8 @@
-# Codex 项目说明
+# HiTutor Android 项目说明
 
-- 开始工作前阅读 `README.md`、`LOCAL_DEPLOYMENT.md` 和 `CODEX_HANDOFF.md`。
-- 保留 vinext / Vite / Sites 架构以及 `.openai/hosting.json`。
-- 使用 Node.js 22.13.0 或更高版本。
-- 修改后至少运行一次 `npm run build`。
-- 不要删除或重命名 `public/videos/` 中的视频与字幕，除非用户明确要求。
-- 不要把 DeepSeek 或其他服务的 API Key 写入前端源码。
-- 发布任务使用 Codex Sites 工作流；仅本地交接时不要擅自发布。
+- 本分支是原生 Android 工程，不使用 WebView。
+- 使用 Java 17、Android Gradle Plugin 8.12.1、compileSdk 34。
+- 保留 `app/src/main/res/raw/pythagorean_theorem.mp4` 和小猴子品牌图片。
+- 修改后至少运行一次 `./gradlew assembleDebug`。
+- 不要把 Gemini、DeepSeek 或其他服务的 API Key 写入客户端源码。
+- 网页版本保留在 `main` 分支，不要把 vinext/Vite 文件合并回本分支。
