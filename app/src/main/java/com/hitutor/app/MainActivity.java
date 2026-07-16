@@ -1,6 +1,7 @@
 package com.hitutor.app;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Bitmap;
@@ -21,6 +22,7 @@ import android.os.Bundle;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -39,9 +41,13 @@ import android.widget.TextView;
 import android.widget.VideoView;
 import android.widget.ViewFlipper;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.List;
 import java.util.Locale;
@@ -56,6 +62,10 @@ public class MainActivity extends Activity {
     private static final int SKY = Color.rgb(111, 198, 229);
     private static final int CORAL = Color.rgb(255, 139, 112);
     private static final int MINT = Color.rgb(218, 244, 211);
+    private static final int REQUEST_CAPTURE_QUESTION = 3001;
+    private static final int REQUEST_PICK_QUESTION = 3002;
+    private static final int MAX_FOREST_HEARTS = 5;
+    private static final int INITIAL_FOREST_STARS = 128;
     private FrameLayout root;
     private SharedPreferences prefs;
     private String lang = "zh";
@@ -64,6 +74,16 @@ public class MainActivity extends Activity {
     private Bitmap colorHouseSprite;
     private Bitmap grayHouseSprite;
     private Bitmap levelStarSprite;
+    private InteractiveGameMap activeForestMap;
+    private TextView forestStarCounter;
+    private TextView forestHeartCounter;
+    private TextView forestProgressText;
+    private TextView forestPageDots;
+    private Bitmap questionPhotoBitmap;
+    private ImageView questionPhotoPreview;
+    private TextView questionPhotoAnswer;
+    private EditText questionPhotoPrompt;
+    private Button questionPhotoSubmit;
 
     private static class SubtitleCue {
         final long startMs;
@@ -73,6 +93,27 @@ public class MainActivity extends Activity {
             this.startMs = startMs;
             this.endMs = endMs;
             this.text = text;
+        }
+    }
+
+    private class LearningProgressRing extends View {
+        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        LearningProgressRing() { super(MainActivity.this); }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float centerX = getWidth() / 2f, centerY = getHeight() / 2f;
+            float stroke = dp(10), radius = Math.min(getWidth(), getHeight()) / 2f - stroke;
+            RectF oval = new RectF(centerX - radius, centerY - radius, centerX + radius, centerY + radius);
+            ringPaint.setStyle(Paint.Style.STROKE); ringPaint.setStrokeWidth(stroke); ringPaint.setStrokeCap(Paint.Cap.ROUND);
+            ringPaint.setColor(Color.rgb(255, 235, 174)); canvas.drawArc(oval, 0, 360, false, ringPaint);
+            ringPaint.setColor(Color.rgb(255, 190, 36)); canvas.drawArc(oval, -90, 259.2f, false, ringPaint);
+
+            labelPaint.setTextAlign(Paint.Align.CENTER); labelPaint.setTypeface(Typeface.DEFAULT_BOLD); labelPaint.setColor(Color.rgb(116, 75, 10));
+            labelPaint.setTextSize(dp(27)); canvas.drawText("72%", centerX, centerY + dp(3), labelPaint);
+            labelPaint.setTextSize(dp(11)); labelPaint.setColor(INK);
+            canvas.drawText(tr("请继续加油！", "Keep it up!", "Semangat!"), centerX, centerY + dp(24), labelPaint);
         }
     }
 
@@ -107,9 +148,38 @@ public class MainActivity extends Activity {
         return drawable;
     }
 
+    private GradientDrawable gradient(int startColor, int endColor, int radius) {
+        GradientDrawable drawable = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{startColor, endColor});
+        drawable.setCornerRadius(dp(radius));
+        return drawable;
+    }
+
     private Button button(String label, View.OnClickListener action) {
         Button b = new Button(this); b.setText(label); b.setTextSize(14); b.setTextColor(Color.WHITE);
         b.setAllCaps(false); b.setBackground(rounded(PURPLE, 14)); b.setOnClickListener(action); pad(b, 14, 6); return b;
+    }
+
+    private ArrayAdapter<String> compactSpinnerAdapter(String[] values, int iconRes) {
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, values) {
+            private TextView style(TextView view, boolean dropdown) {
+                view.setTextSize(dropdown ? 15 : 14);
+                view.setTextColor(INK); view.setSingleLine(true); view.setGravity(Gravity.CENTER_VERTICAL);
+                Drawable icon = getDrawable(iconRes).mutate(); icon.setBounds(0, 0, dp(14), dp(14));
+                view.setCompoundDrawablesRelative(icon, null, null, null); view.setCompoundDrawablePadding(dp(5));
+                view.setPadding(dp(dropdown ? 14 : 9), dropdown ? dp(10) : 0, dp(7), dropdown ? dp(10) : 0);
+                return view;
+            }
+
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                return style((TextView) super.getView(position, convertView, parent), false);
+            }
+
+            @Override public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                return style((TextView) super.getDropDownView(position, convertView, parent), true);
+            }
+        };
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        return adapter;
     }
 
     private LinearLayout card() {
@@ -123,6 +193,7 @@ public class MainActivity extends Activity {
     }
 
     private LinearLayout page(String title, boolean back, int activeNav) {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         root.removeAllViews();
         LinearLayout shell = column(); shell.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
         LinearLayout top = row(); top.setBackgroundColor(Color.rgb(248, 253, 245)); pad(top, 16, 9);
@@ -138,16 +209,39 @@ public class MainActivity extends Activity {
     }
 
     private View bottomNav(int activeNav) {
-        LinearLayout nav = row(); nav.setGravity(Gravity.CENTER); nav.setBackgroundColor(Color.rgb(248, 253, 245)); pad(nav, 5, 5);
+        FrameLayout dock = new FrameLayout(this); dock.setClipChildren(false); dock.setClipToPadding(false);
+        dock.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(108)));
+        LinearLayout nav = row(); nav.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL); nav.setBackground(rounded(Color.WHITE, 26)); pad(nav, 7, 6); nav.setElevation(dp(6));
+        nav.setClipChildren(false); nav.setClipToPadding(false);
         nav.addView(navItem(R.drawable.ic_home, tr("学习", "Learn", "Belajar"), activeNav == 0, this::showHome), new LinearLayout.LayoutParams(0, dp(62), 1));
         nav.addView(navItem(R.drawable.ic_calendar, tr("计划", "Plan", "Rencana"), activeNav == 1, this::showPlan), new LinearLayout.LayoutParams(0, dp(62), 1));
+        nav.addView(scanNavItem(), new LinearLayout.LayoutParams(0, dp(84), 1.15f));
         nav.addView(navItem(R.drawable.ic_community, tr("社区", "Community", "Komunitas"), activeNav == 2, this::showCommunity), new LinearLayout.LayoutParams(0, dp(62), 1));
         nav.addView(navItem(R.drawable.ic_person, tr("我的", "Me", "Saya"), activeNav == 3, this::showLearning), new LinearLayout.LayoutParams(0, dp(62), 1));
-        return nav;
+        FrameLayout.LayoutParams navParams = new FrameLayout.LayoutParams(-1, dp(76), Gravity.BOTTOM);
+        navParams.setMargins(dp(14), 0, dp(14), dp(8)); dock.addView(nav, navParams);
+        return dock;
+    }
+
+    private View scanNavItem() {
+        FrameLayout item = new FrameLayout(this); item.setClipChildren(false); item.setClipToPadding(false);
+        item.setOnClickListener(view -> showPhotoQuestion());
+        FrameLayout camera = new FrameLayout(this);
+        camera.setBackground(gradient(Color.rgb(255, 152, 48), Color.rgb(255, 91, 58), 20));
+        camera.setElevation(dp(10)); camera.setPadding(dp(13), dp(13), dp(13), dp(13));
+        ImageView icon = new ImageView(this); icon.setImageResource(R.drawable.ic_scan_camera); icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        camera.addView(icon, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout.LayoutParams cameraParams = new FrameLayout.LayoutParams(dp(66), dp(66), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        item.addView(camera, cameraParams);
+        TextView label = text(tr("扫描", "Scan", "Pindai"), 11, INK, true); label.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams labelParams = new FrameLayout.LayoutParams(-1, dp(22), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        labelParams.bottomMargin = dp(1); item.addView(label, labelParams);
+        return item;
     }
 
     private View navItem(int iconRes, String label, boolean active, Runnable action) {
         LinearLayout item = column(); item.setGravity(Gravity.CENTER); item.setOnClickListener(view -> action.run());
+        if (active) item.setBackground(rounded(Color.rgb(232, 249, 229), 24));
         ImageView icon = new ImageView(this); icon.setImageResource(iconRes); icon.setColorFilter(active ? PURPLE : MUTED);
         item.addView(icon, new LinearLayout.LayoutParams(dp(25), dp(25)));
         TextView name = text(label, 11, active ? PURPLE : MUTED, active); name.setGravity(Gravity.CENTER); name.setPadding(0, dp(3), 0, 0); item.addView(name);
@@ -182,7 +276,60 @@ public class MainActivity extends Activity {
         return stars;
     }
 
-    private int totalAdventureStars() { return 5 + level13Stars(); }
+    private int forestStars() { return prefs.getInt("forest_currency", INITIAL_FOREST_STARS); }
+
+    private int forestHearts() { return prefs.getInt("forest_hearts", MAX_FOREST_HEARTS); }
+
+    private int levelStars(int level) {
+        if (level == 1 || level == 2) return prefs.getInt("level_1_" + level + "_stars", 3);
+        if (level == 3) return level13Stars();
+        return prefs.getInt("level_1_" + level + "_stars", 0);
+    }
+
+    private boolean levelUnlocked(int level) { return level == 1 || levelStars(level - 1) == 3; }
+
+    private int currentForestLevel() {
+        for (int level = 1; level <= 7; level++) if (levelStars(level) < 3) return level;
+        return 7;
+    }
+
+    private int chapterEarnedStars() {
+        int stars = 0;
+        for (int level = 1; level <= 7; level++) stars += levelStars(level);
+        return stars;
+    }
+
+    private int chapterCompletionPercent() { return chapterEarnedStars() * 100 / 21; }
+
+    private int completedForestLevels() {
+        int completed = 0;
+        for (int level = 1; level <= 7; level++) if (levelStars(level) == 3) completed++;
+        return completed;
+    }
+
+    private int totalAdventureStars() { return forestStars(); }
+
+    private boolean completeLevel13Mission(String key) {
+        if (prefs.getBoolean(key, false)) return false;
+        prefs.edit().putBoolean(key, true).putInt("forest_currency", forestStars() + 1).apply();
+        refreshForestHud();
+        return true;
+    }
+
+    private void spendForestHeart() {
+        prefs.edit().putInt("forest_hearts", Math.max(0, forestHearts() - 1)).apply();
+        refreshForestHud();
+    }
+
+    private void refreshForestHud() {
+        if (forestStarCounter != null) forestStarCounter.setText("★ " + forestStars() + "  +");
+        if (forestHeartCounter != null) forestHeartCounter.setText("♥ " + forestHearts() + "  +");
+        if (forestProgressText != null) forestProgressText.setText(tr("第 1 章  ·  完成 ", "Chapter 1  ·  ", "Bab 1  ·  ") + chapterCompletionPercent() + "%");
+        if (activeForestMap != null) {
+            for (int i = 0; i < activeForestMap.getChildCount(); i++) activeForestMap.getChildAt(i).invalidate();
+            activeForestMap.invalidate();
+        }
+    }
 
     private Bitmap houseSprite(boolean completed) {
         if (completed && colorHouseSprite == null) colorHouseSprite = removeExteriorWhite(BitmapFactory.decodeResource(getResources(), R.drawable.level_house_color));
@@ -193,6 +340,12 @@ public class MainActivity extends Activity {
     private Bitmap levelStarSprite() {
         if (levelStarSprite == null) levelStarSprite = removeExteriorWhite(BitmapFactory.decodeResource(getResources(), R.drawable.level_star));
         return levelStarSprite;
+    }
+
+    private Bitmap decodeUnscaledBitmap(int resourceId) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inScaled = false;
+        return BitmapFactory.decodeResource(getResources(), resourceId, options);
     }
 
     private Bitmap removeExteriorWhite(Bitmap source) {
@@ -440,12 +593,23 @@ public class MainActivity extends Activity {
     }
 
     private class InteractiveGameMap extends ViewGroup {
-        private final Bitmap mapBitmap = BitmapFactory.decodeResource(getResources(), R.drawable.game_map_full);
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        // Each coordinate is the point where the house meets the road, ordered from left to upper-right.
-        private final float[][] houses = {{205, 435}, {440, 430}, {585, 620}, {825, 675}, {1035, 590}, {1210, 440}, {1390, 315}};
-        private static final int LEVEL_VIEW_WIDTH = 280;
+        private final Bitmap mapBitmap = decodeUnscaledBitmap(R.drawable.game_map_full);
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        // Map-space coordinates follow the winding road from the beach to the mountain.
+        private final float[][] houses = {
+            {140, 485},  // road entrance by the beach
+            {350, 410},  // upper-left bend
+            {510, 485},  // descending bend
+            {625, 635},  // lower-left bend
+            {825, 675},  // bottom of the loop
+            {1040, 535}, // climbing toward the mountain
+            {1260, 355}  // upper-right chapter finish
+        };
+        private final float[] chest = {835, 805};
+        private static final int LEVEL_VIEW_WIDTH = 260;
         private static final int LEVEL_VIEW_HEIGHT = 280;
+        private static final int CHEST_VIEW_WIDTH = 180;
+        private static final int CHEST_VIEW_HEIGHT = 190;
         private float mapScale;
         private float offsetX;
         private float offsetY;
@@ -462,12 +626,12 @@ public class MainActivity extends Activity {
             setLayerType(View.LAYER_TYPE_SOFTWARE, null);
             for (int level = 1; level <= houses.length; level++) {
                 LevelHouseView house = new LevelHouseView(level);
-                house.setOnClickListener(view -> {
-                    int selectedLevel = ((LevelHouseView) view).level;
-                    if (selectedLevel <= 3) showLevelMission(selectedLevel);
-                });
+                house.setOnClickListener(view -> showLevelMission(((LevelHouseView) view).level));
                 addView(house);
             }
+            RewardChestView rewardChest = new RewardChestView();
+            rewardChest.setOnClickListener(view -> showTreasureReward());
+            addView(rewardChest);
         }
 
         @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -475,36 +639,43 @@ public class MainActivity extends Activity {
             int height = MeasureSpec.getSize(heightMeasureSpec);
             setMeasuredDimension(width, height);
             if (mapScale <= 0 && width > 0 && height > 0) {
-                mapScale = Math.max(width / (float) mapBitmap.getWidth() * 1.15f, height / (float) mapBitmap.getHeight() * 1.18f);
+                mapScale = Math.max(width / (float) mapBitmap.getWidth() * 1.05f, height / (float) mapBitmap.getHeight());
             }
-            int childWidth = Math.max(1, Math.round(LEVEL_VIEW_WIDTH * mapScale));
-            int childHeight = Math.max(1, Math.round(LEVEL_VIEW_HEIGHT * mapScale));
-            int childWidthSpec = MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY);
-            int childHeightSpec = MeasureSpec.makeMeasureSpec(childHeight, MeasureSpec.EXACTLY);
-            for (int i = 0; i < getChildCount(); i++) getChildAt(i).measure(childWidthSpec, childHeightSpec);
+            int levelWidthSpec = MeasureSpec.makeMeasureSpec(Math.max(1, Math.round(LEVEL_VIEW_WIDTH * mapScale)), MeasureSpec.EXACTLY);
+            int levelHeightSpec = MeasureSpec.makeMeasureSpec(Math.max(1, Math.round(LEVEL_VIEW_HEIGHT * mapScale)), MeasureSpec.EXACTLY);
+            for (int i = 0; i < houses.length; i++) getChildAt(i).measure(levelWidthSpec, levelHeightSpec);
+            getChildAt(houses.length).measure(
+                MeasureSpec.makeMeasureSpec(Math.max(1, Math.round(CHEST_VIEW_WIDTH * mapScale)), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(Math.max(1, Math.round(CHEST_VIEW_HEIGHT * mapScale)), MeasureSpec.EXACTLY));
         }
 
         @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
-            mapScale = Math.max(width / (float) mapBitmap.getWidth() * 1.15f, height / (float) mapBitmap.getHeight() * 1.18f);
-            offsetX = width * .5f - houses[2][0] * mapScale;
-            offsetY = height * .56f - houses[2][1] * mapScale;
+            mapScale = Math.max(width / (float) mapBitmap.getWidth() * 1.05f, height / (float) mapBitmap.getHeight());
+            int currentIndex = Math.max(0, Math.min(houses.length - 1, currentForestLevel() - 1));
+            int routeContextIndex = Math.max(0, currentIndex - 1);
+            offsetX = width * .5f - houses[routeContextIndex][0] * mapScale;
+            offsetY = height * .54f - houses[currentIndex][1] * mapScale;
             clampMap();
+            updatePageIndicator();
             requestLayout();
         }
 
-        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-            positionLevelViews();
-        }
+        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) { positionLevelViews(); }
 
         private void positionLevelViews() {
             if (mapScale <= 0) return;
             int childWidth = Math.max(1, Math.round(LEVEL_VIEW_WIDTH * mapScale));
             int childHeight = Math.max(1, Math.round(LEVEL_VIEW_HEIGHT * mapScale));
-            for (int i = 0; i < getChildCount(); i++) {
+            for (int i = 0; i < houses.length; i++) {
                 int childLeft = Math.round(offsetX + (houses[i][0] - LEVEL_VIEW_WIDTH / 2f) * mapScale);
-                int childTop = Math.round(offsetY + (houses[i][1] - 177f) * mapScale);
+                int childTop = Math.round(offsetY + (houses[i][1] - 174f) * mapScale);
                 getChildAt(i).layout(childLeft, childTop, childLeft + childWidth, childTop + childHeight);
             }
+            int chestWidth = Math.max(1, Math.round(CHEST_VIEW_WIDTH * mapScale));
+            int chestHeight = Math.max(1, Math.round(CHEST_VIEW_HEIGHT * mapScale));
+            int chestLeft = Math.round(offsetX + (chest[0] - CHEST_VIEW_WIDTH / 2f) * mapScale);
+            int chestTop = Math.round(offsetY + (chest[1] - 105f) * mapScale);
+            getChildAt(houses.length).layout(chestLeft, chestTop, chestLeft + chestWidth, chestTop + chestHeight);
         }
 
         private void clampMap() {
@@ -514,8 +685,38 @@ public class MainActivity extends Activity {
             offsetY = scaledHeight <= getHeight() ? (getHeight() - scaledHeight) / 2f : Math.max(getHeight() - scaledHeight, Math.min(0, offsetY));
         }
 
+        void focusLevel(int level, boolean animate) {
+            int index = Math.max(0, Math.min(houses.length - 1, level - 1));
+            float targetX = getWidth() * .5f - houses[index][0] * mapScale;
+            float targetY = getHeight() * .54f - houses[index][1] * mapScale;
+            if (!animate) {
+                offsetX = targetX; offsetY = targetY; clampMap(); positionLevelViews(); invalidate(); updatePageIndicator();
+                return;
+            }
+            final float startX = offsetX, startY = offsetY;
+            final long started = System.currentTimeMillis();
+            Runnable step = new Runnable() {
+                @Override public void run() {
+                    float progress = Math.min(1f, (System.currentTimeMillis() - started) / 320f);
+                    float eased = 1f - (1f - progress) * (1f - progress);
+                    offsetX = startX + (targetX - startX) * eased;
+                    offsetY = startY + (targetY - startY) * eased;
+                    clampMap(); positionLevelViews(); invalidate(); updatePageIndicator();
+                    if (progress < 1f) postDelayed(this, 16);
+                }
+            };
+            post(step);
+        }
+
+        private void updatePageIndicator() {
+            if (forestPageDots == null || getWidth() <= 0) return;
+            float scrollable = mapBitmap.getWidth() * mapScale - getWidth();
+            int page = scrollable <= 0 ? 1 : Math.max(0, Math.min(2, Math.round((-offsetX / scrollable) * 2f)));
+            forestPageDots.setText(page == 0 ? "●  •  •" : page == 1 ? "•  ●  •" : "•  •  ●");
+        }
+
         @Override protected void onDraw(Canvas canvas) {
-            canvas.drawColor(Color.rgb(112, 190, 77));
+            canvas.drawColor(Color.rgb(66, 151, 68));
             canvas.save();
             canvas.translate(offsetX, offsetY);
             canvas.scale(mapScale, mapScale);
@@ -543,11 +744,10 @@ public class MainActivity extends Activity {
                 if (Math.hypot(event.getX() - downX, event.getY() - downY) > dp(8)) moved = true;
                 if (moved) {
                     offsetX += dx; offsetY += dy; lastX = event.getX(); lastY = event.getY();
-                    clampMap(); positionLevelViews(); invalidate();
+                    clampMap(); positionLevelViews(); invalidate(); updatePageIndicator();
                 }
                 return true;
             }
-            if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) return true;
             return true;
         }
     }
@@ -563,54 +763,52 @@ public class MainActivity extends Activity {
             this.level = level;
             ColorMatrix grayscale = new ColorMatrix(); grayscale.setSaturation(0f);
             grayStarFilter = new ColorMatrixColorFilter(grayscale);
-            setClickable(true);
-            setFocusable(true);
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+            setClickable(true); setFocusable(true); setLayerType(View.LAYER_TYPE_SOFTWARE, null);
             setContentDescription("1-" + level);
         }
 
         @Override protected void onDraw(Canvas canvas) {
-            float scale = getWidth() / 280f;
+            float scale = getWidth() / 260f;
             canvas.save(); canvas.scale(scale, scale);
-            float centerX = 140f;
-            boolean current = level == 3;
-            boolean unlocked = level <= 3;
-            int earned = level == 1 ? 3 : level == 2 ? 2 : current ? level13Stars() : 0;
+            float centerX = 130f;
+            boolean unlocked = levelUnlocked(level);
+            boolean current = level == currentForestLevel() && unlocked;
+            int earned = levelStars(level);
 
             if (current) {
-                paint.setStyle(Paint.Style.FILL); paint.setColor(Color.argb(72, 255, 226, 92));
-                paint.setShadowLayer(18, 0, 0, Color.argb(150, 255, 226, 92));
-                canvas.drawCircle(centerX, 111, 70, paint); paint.clearShadowLayer();
+                float pulse = .5f + .5f * (float) Math.sin(System.currentTimeMillis() / 300f);
+                paint.setStyle(Paint.Style.FILL); paint.setColor(Color.argb(Math.round(55 + pulse * 35), 255, 226, 70));
+                paint.setShadowLayer(16 + pulse * 10, 0, 0, Color.argb(170, 255, 220, 42));
+                canvas.drawCircle(centerX, 108, 68 + pulse * 4, paint); paint.clearShadowLayer();
+                postInvalidateDelayed(32);
             }
 
-            drawHouseSprite(canvas, centerX, earned == 3);
+            drawHouseSprite(canvas, centerX, unlocked && (earned > 0 || current));
             drawLevelStars(canvas, centerX, earned);
+            if (!unlocked) drawLock(canvas, centerX, 112);
 
             String[] titles = {
                 tr("三角形的边", "Triangle Sides", "Sisi Segitiga"), tr("认识直角", "Right Angles", "Sudut Siku-siku"),
-                tr("勾股定理", "Pythagorean Theorem", "Teorema Pythagoras"), tr("求未知边", "Find a Side", "Mencari Sisi"),
-                tr("实际应用", "Real-life Uses", "Penerapan Nyata"), tr("综合训练", "Mixed Practice", "Latihan Gabungan"),
-                tr("单元挑战", "Unit Challenge", "Tantangan Unit")
+                tr("勾股定理", "Pythagorean", "Pythagoras"), tr("面积公式", "Area Formula", "Rumus Luas"),
+                tr("周长挑战", "Perimeter", "Keliling"), tr("图形综合", "Mixed Shapes", "Bangun Gabungan"),
+                tr("章节挑战", "Chapter Test", "Tantangan Bab")
             };
-            int[] cardColors = {Color.rgb(215, 244, 194), Color.rgb(203, 237, 251), CORAL, Color.rgb(230, 217, 249), Color.rgb(255, 234, 168), Color.rgb(202, 239, 224), Color.rgb(255, 214, 230)};
-            int[] badgeColors = {Color.rgb(79, 163, 76), Color.rgb(58, 157, 200), Color.rgb(224, 94, 69), Color.rgb(135, 103, 190), Color.rgb(220, 161, 34), Color.rgb(55, 158, 124), Color.rgb(207, 89, 137)};
-            RectF card = new RectF(12, 166, 268, 232);
-            Path tail = new Path(); tail.moveTo(126, card.top + 2); tail.lineTo(140, card.top - 17); tail.lineTo(154, card.top + 2); tail.close();
-            paint.setColor(cardColors[level - 1]); paint.setShadowLayer(9, 0, 5, Color.argb(100, 31, 79, 34));
-            canvas.drawPath(tail, paint); canvas.drawRoundRect(card, 28, 28, paint); paint.clearShadowLayer();
-            paint.setColor(badgeColors[level - 1]); canvas.drawCircle(48, card.centerY(), 26, paint);
-            paint.setTextAlign(Paint.Align.CENTER); paint.setColor(Color.WHITE); paint.setTypeface(Typeface.DEFAULT_BOLD); paint.setTextSize(18);
-            canvas.drawText("1-" + level, 48, card.centerY() + 7, paint);
-            paint.setTextAlign(Paint.Align.LEFT); paint.setColor(current ? Color.WHITE : INK); paint.setTextSize(lang.equals("id") ? 16 : 19);
-            canvas.drawText(titles[level - 1], 80, card.centerY() + 7, paint);
+            RectF card = new RectF(54, 166, 206, 226);
+            Path tail = new Path(); tail.moveTo(113, card.top + 2); tail.lineTo(130, card.top - 17); tail.lineTo(147, card.top + 2); tail.close();
+            paint.setColor(unlocked ? Color.rgb(54, 128, 42) : Color.rgb(99, 108, 99));
+            paint.setShadowLayer(9, 0, 5, Color.argb(110, 24, 58, 25));
+            canvas.drawPath(tail, paint); canvas.drawRoundRect(card, 20, 20, paint); paint.clearShadowLayer();
+            paint.setTextAlign(Paint.Align.CENTER); paint.setColor(Color.WHITE); paint.setTypeface(Typeface.DEFAULT_BOLD); paint.setTextSize(21);
+            canvas.drawText("1-" + level, centerX, 190, paint);
+            paint.setTextSize(lang.equals("id") ? 12 : 15); canvas.drawText(titles[level - 1], centerX, 213, paint);
 
             if (current) {
-                RectF currentPill = new RectF(79, 240, 201, 271); paint.setColor(Color.rgb(72, 148, 66)); canvas.drawRoundRect(currentPill, 16, 16, paint);
-                paint.setTextAlign(Paint.Align.CENTER); paint.setTextSize(12); paint.setColor(Color.WHITE);
-                canvas.drawText(tr("点我继续", "TAP TO PLAY", "KETUK UNTUK MAIN"), centerX, 261, paint);
+                RectF currentPill = new RectF(78, 234, 182, 263); paint.setColor(Color.rgb(250, 245, 222)); canvas.drawRoundRect(currentPill, 15, 15, paint);
+                paint.setTextSize(12); paint.setColor(Color.rgb(48, 103, 40));
+                canvas.drawText(tr("继续学习  ›", "CONTINUE  ›", "LANJUT  ›"), centerX, 253, paint);
             } else if (!unlocked) {
-                RectF lockPill = new RectF(101, 240, 179, 270); paint.setColor(Color.argb(230, 74, 89, 75)); canvas.drawRoundRect(lockPill, 15, 15, paint);
-                paint.setTextAlign(Paint.Align.CENTER); paint.setTextSize(12); paint.setColor(Color.WHITE); canvas.drawText("🔒", centerX, 261, paint);
+                paint.setTextSize(11); paint.setColor(Color.WHITE);
+                canvas.drawText(tr("完成前一关解锁", "FINISH PREVIOUS", "SELESAIKAN DULU"), centerX, 247, paint);
             }
             canvas.restore();
         }
@@ -619,35 +817,80 @@ public class MainActivity extends Activity {
             Bitmap sprite = houseSprite(completed);
             paint.setStyle(Paint.Style.FILL); paint.setFilterBitmap(true);
             paint.setShadowLayer(7, 0, 5, Color.argb(90, 35, 67, 31));
-            canvas.drawBitmap(sprite, null, new RectF(centerX - 60, 45, centerX + 60, 177), paint);
+            canvas.drawBitmap(sprite, null, new RectF(centerX - 57, 44, centerX + 57, 174), paint);
             paint.clearShadowLayer();
         }
 
         private void drawLevelStars(Canvas canvas, float centerX, int earned) {
             Bitmap star = levelStarSprite();
-            float size = 24f, gap = 4f, startX = centerX - (size * 3f + gap * 2f) / 2f;
+            float size = 25f, gap = 4f, startX = centerX - (size * 3f + gap * 2f) / 2f;
             for (int index = 0; index < 3; index++) {
                 boolean collected = index < earned;
-                paint.setAlpha(collected ? 255 : 92);
-                paint.setColorFilter(collected ? null : grayStarFilter);
+                paint.setAlpha(collected ? 255 : 92); paint.setColorFilter(collected ? null : grayStarFilter);
                 float left = startX + index * (size + gap);
-                canvas.drawBitmap(star, null, new RectF(left, 17, left + size, 41), paint);
+                canvas.drawBitmap(star, null, new RectF(left, 14, left + size, 39), paint);
             }
             paint.setAlpha(255); paint.setColorFilter(null);
         }
 
+        private void drawLock(Canvas canvas, float x, float y) {
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(7); paint.setStrokeCap(Paint.Cap.ROUND); paint.setColor(Color.WHITE);
+            canvas.drawArc(new RectF(x - 18, y - 30, x + 18, y + 7), 190, 160, false, paint);
+            paint.setStyle(Paint.Style.FILL); paint.setColor(Color.rgb(244, 246, 241));
+            canvas.drawRoundRect(new RectF(x - 28, y - 5, x + 28, y + 42), 9, 9, paint);
+            paint.setColor(Color.rgb(70, 78, 72)); canvas.drawCircle(x, y + 14, 6, paint); canvas.drawRoundRect(new RectF(x - 3, y + 14, x + 3, y + 29), 3, 3, paint);
+        }
+
         @Override public boolean onTouchEvent(MotionEvent event) {
-            if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                pressedDown = true; animate().scaleX(.94f).scaleY(.94f).setDuration(90).start(); return true;
-            }
+            if (event.getAction() == MotionEvent.ACTION_DOWN) { pressedDown = true; animate().scaleX(.94f).scaleY(.94f).setDuration(90).start(); return true; }
             if (event.getAction() == MotionEvent.ACTION_UP) {
                 animate().scaleX(1f).scaleY(1f).setDuration(130).start();
                 if (pressedDown && event.getX() >= 0 && event.getX() <= getWidth() && event.getY() >= 0 && event.getY() <= getHeight()) performClick();
                 pressedDown = false; return true;
             }
-            if (event.getAction() == MotionEvent.ACTION_CANCEL) {
-                pressedDown = false; animate().scaleX(1f).scaleY(1f).setDuration(130).start(); return true;
-            }
+            if (event.getAction() == MotionEvent.ACTION_CANCEL) { pressedDown = false; animate().scaleX(1f).scaleY(1f).setDuration(130).start(); return true; }
+            return true;
+        }
+
+        @Override public boolean performClick() { super.performClick(); return true; }
+    }
+
+    private class RewardChestView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean pressedDown;
+
+        RewardChestView() {
+            super(MainActivity.this);
+            setClickable(true); setFocusable(true); setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+            setContentDescription(tr("第五关奖励宝箱", "Level five reward chest", "Peti hadiah level lima"));
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float scale = getWidth() / 180f; canvas.save(); canvas.scale(scale, scale);
+            boolean ready = completedForestLevels() >= 5;
+            boolean claimed = prefs.getBoolean("forest_chest_claimed", false);
+            paint.setColor(Color.argb(105, 18, 62, 23)); canvas.drawOval(new RectF(38, 125, 142, 151), paint);
+            paint.setColor(Color.rgb(137, 139, 128)); canvas.drawOval(new RectF(38, 108, 142, 150), paint);
+            paint.setColor(Color.rgb(205, 207, 192)); canvas.drawOval(new RectF(47, 105, 133, 137), paint);
+            paint.setShadowLayer(ready && !claimed ? 18 : 6, 0, 3, ready && !claimed ? Color.YELLOW : Color.argb(100, 22, 55, 24));
+            paint.setColor(claimed ? Color.rgb(126, 108, 80) : Color.rgb(146, 82, 35)); canvas.drawRoundRect(new RectF(57, 75, 123, 126), 10, 10, paint); paint.clearShadowLayer();
+            paint.setColor(claimed ? Color.rgb(175, 157, 122) : Color.rgb(244, 166, 55)); canvas.drawRoundRect(new RectF(57, 70, 123, 98), 11, 11, paint);
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(5); paint.setColor(Color.rgb(255, 211, 106)); canvas.drawRoundRect(new RectF(63, 76, 117, 121), 6, 6, paint);
+            paint.setStyle(Paint.Style.FILL); paint.setColor(Color.rgb(255, 224, 139)); canvas.drawRoundRect(new RectF(84, 91, 96, 109), 4, 4, paint);
+
+            RectF bubble = new RectF(14, 5, 166, 59); paint.setColor(Color.argb(238, 255, 255, 242)); paint.setShadowLayer(7, 0, 4, Color.argb(90, 18, 55, 23)); canvas.drawRoundRect(bubble, 18, 18, paint); paint.clearShadowLayer();
+            Path tail = new Path(); tail.moveTo(78, 58); tail.lineTo(90, 70); tail.lineTo(102, 58); tail.close(); canvas.drawPath(tail, paint);
+            paint.setTypeface(Typeface.DEFAULT_BOLD); paint.setTextAlign(Paint.Align.CENTER); paint.setTextSize(13); paint.setColor(Color.rgb(55, 91, 47));
+            String first = claimed ? tr("宝箱已领取", "Chest claimed", "Peti diambil") : ready ? tr("宝箱可以领取！", "Chest is ready!", "Peti siap!") : tr("通过第 5 关", "Pass level 5", "Lewati level 5");
+            String second = claimed ? tr("继续探索吧", "Keep exploring", "Terus jelajah") : ready ? tr("点击打开", "Tap to open", "Ketuk buka") : tr("领取宝箱", "to unlock", "untuk membuka");
+            canvas.drawText(first, 90, 28, paint); canvas.drawText(second, 90, 47, paint);
+            canvas.restore();
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (event.getAction() == MotionEvent.ACTION_DOWN) { pressedDown = true; animate().scaleX(.94f).scaleY(.94f).setDuration(90).start(); return true; }
+            if (event.getAction() == MotionEvent.ACTION_UP) { animate().scaleX(1f).scaleY(1f).setDuration(130).start(); if (pressedDown) performClick(); pressedDown = false; return true; }
+            if (event.getAction() == MotionEvent.ACTION_CANCEL) { pressedDown = false; animate().scaleX(1f).scaleY(1f).setDuration(130).start(); return true; }
             return true;
         }
 
@@ -702,136 +945,354 @@ public class MainActivity extends Activity {
     }
 
     private void showHome() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         root.removeAllViews();
         LinearLayout shell = column(); shell.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
         ScrollView scroll = new ScrollView(this); LinearLayout content = column(); pad(content, 18, 18); scroll.addView(content);
         shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1)); shell.addView(bottomNav(0)); root.addView(shell);
 
         int selectedGrade = Math.max(1, Math.min(9, prefs.getInt("current_grade", 3)));
-        LinearLayout top = column();
-        top.setBackground(rounded(Color.rgb(220, 244, 249), 24));
-        top.setElevation(dp(2));
-        pad(top, 14, 12);
+        int screenWidthDp = Math.round(getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density);
+        boolean compactHeader = screenWidthDp < 390;
+        int monkeySize = compactHeader ? 74 : 84;
+        int selectorWidth = compactHeader ? 100 : 112;
+        int selectorHeight = compactHeader ? 38 : 40;
+        FrameLayout top = new FrameLayout(this);
+        GradientDrawable topBackground = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{Color.rgb(211, 247, 250), Color.rgb(231, 249, 226), Color.rgb(255, 252, 222)});
+        topBackground.setCornerRadius(dp(26)); top.setBackground(topBackground); top.setElevation(dp(3));
         LinearLayout.LayoutParams topParams = new LinearLayout.LayoutParams(-1, -2);
         topParams.setMargins(0, 0, 0, dp(16));
         top.setLayoutParams(topParams);
-        LinearLayout topLine = row(); topLine.setGravity(Gravity.TOP | Gravity.CENTER_VERTICAL);
+
+        LinearLayout topLine = row(); topLine.setGravity(Gravity.CENTER_VERTICAL); pad(topLine, 10, 10);
         ImageView monkey = new ImageView(this); loadAnimatedMonkey(monkey);
-        monkey.setBackground(rounded(Color.argb(130, 255, 255, 255), 36));
-        topLine.addView(monkey, new LinearLayout.LayoutParams(dp(86), dp(86)));
+        topLine.addView(monkey, new LinearLayout.LayoutParams(dp(monkeySize), dp(monkeySize)));
         LinearLayout greeting = column();
-        greeting.addView(text(tr("你好，小知同学！ 👋", "Hello, Xiaozhi! 👋", "Halo, Xiaozhi! 👋"), 19, INK, true));
-        greeting.setPadding(dp(8), dp(12), dp(4), 0);
-        topLine.addView(greeting, new LinearLayout.LayoutParams(0, dp(76), 1));
-        Spinner languageSpinner = new Spinner(this); String[] languageOptions = {"中文", "English", "Bahasa"};
-        languageSpinner.setBackground(rounded(Color.rgb(226, 246, 220), 14));
-        languageSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, languageOptions));
+        greeting.setPadding(dp(6), 0, dp(8), 0);
+        TextView greetingTitle = text(tr("你好，小知同学！", "Hello, Xiaozhi!", "Halo, Xiaozhi!"), compactHeader ? 16 : 18, INK, true); greetingTitle.setSingleLine(true); greeting.addView(greetingTitle);
+        TextView greetingSubtitle = text(tr("今天也要开心学习呀～", "Let's enjoy learning~", "Mari belajar dengan gembira~"), compactHeader ? 10 : 12, Color.rgb(105, 116, 108), false); greetingSubtitle.setSingleLine(true); greeting.addView(greetingSubtitle);
+        greeting.addView(space(compactHeader ? 7 : 9));
+        TextView streak = text(tr("🔥  连续学习 7 天", "🔥  7-day streak", "🔥  Belajar 7 hari"), compactHeader ? 10 : 12, Color.rgb(224, 93, 40), true);
+        streak.setGravity(Gravity.CENTER); streak.setBackground(rounded(Color.argb(232, 255, 244, 239), 20));
+        greeting.addView(streak, new LinearLayout.LayoutParams(-1, dp(compactHeader ? 36 : 40)));
+        topLine.addView(greeting, new LinearLayout.LayoutParams(0, -2, 1));
+
+        LinearLayout selectors = column(); selectors.setGravity(Gravity.CENTER);
+        Spinner languageSpinner = new Spinner(this); String[] languageOptions = {"中文  ▾", "English  ▾", "Bahasa  ▾"};
+        languageSpinner.setBackground(rounded(Color.argb(242, 255, 255, 255), 24));
+        languageSpinner.setAdapter(compactSpinnerAdapter(languageOptions, R.drawable.ic_language_small));
         languageSpinner.setSelection(lang.equals("en") ? 1 : lang.equals("id") ? 2 : 0, false);
         languageSpinner.setOnItemSelectedListener(new SimpleSelectionListener(position -> { String next = position == 1 ? "en" : position == 2 ? "id" : "zh"; if (!next.equals(lang)) { lang = next; prefs.edit().putString("language", lang).apply(); showHome(); } }));
-        topLine.addView(languageSpinner, new LinearLayout.LayoutParams(dp(105), dp(46)));
-        top.addView(topLine);
-
-        LinearLayout gradeRow = row();
-        gradeRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView streak = text(tr("🔥 连续学习 7 天", "🔥 7-day streak", "🔥 Belajar 7 hari"), 12, Color.rgb(211, 104, 54), true);
-        streak.setBackground(rounded(Color.rgb(255, 239, 214), 13));
-        pad(streak, 10, 7);
-        gradeRow.addView(streak, new LinearLayout.LayoutParams(0, -2, 1));
-        Spinner gradeSpinner = new Spinner(this); gradeSpinner.setBackground(rounded(Color.rgb(226, 246, 220), 14));
+        selectors.addView(languageSpinner, new LinearLayout.LayoutParams(dp(selectorWidth), dp(selectorHeight)));
+        selectors.addView(space(compactHeader ? 4 : 5));
+        Spinner gradeSpinner = new Spinner(this); gradeSpinner.setBackground(rounded(Color.argb(242, 255, 255, 255), 24));
         String[] grades = new String[9];
-        for (int i = 0; i < 9; i++) grades[i] = tr((i + 1) + "年级 ▼", "Grade " + (i + 1) + " ▼", "Kelas " + (i + 1) + " ▼");
-        gradeSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, grades));
+        for (int i = 0; i < 9; i++) grades[i] = tr((i + 1) + "年级  ▾", "Grade " + (i + 1) + "  ▾", "Kelas " + (i + 1) + "  ▾");
+        gradeSpinner.setAdapter(compactSpinnerAdapter(grades, R.drawable.ic_grade_small));
         gradeSpinner.setSelection(selectedGrade - 1, false);
         gradeSpinner.setOnItemSelectedListener(new SimpleSelectionListener(position -> { int next = position + 1; if (next != prefs.getInt("current_grade", 3)) { prefs.edit().putInt("current_grade", next).apply(); showHome(); } }));
-        gradeRow.addView(gradeSpinner, new LinearLayout.LayoutParams(dp(132), dp(48)));
-        top.addView(gradeRow); content.addView(top);
+        selectors.addView(gradeSpinner, new LinearLayout.LayoutParams(dp(selectorWidth), dp(selectorHeight)));
+        topLine.addView(selectors, new LinearLayout.LayoutParams(dp(selectorWidth), -2));
+        top.addView(topLine, new FrameLayout.LayoutParams(-1, -2));
 
-        LinearLayout progress = card(); progress.setBackground(rounded(Color.rgb(255, 244, 205), 22)); pad(progress, 20, 19);
-        LinearLayout progressTitle = row();
-        progressTitle.addView(text(tr("🌟 今日学习进度", "🌟 Today's learning", "🌟 Belajar hari ini"), 14, Color.rgb(178, 118, 20), true), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView percent = text("72% · " + tr("请继续加油！", "Keep it up!", "Tetap semangat!"), 13, INK, true); percent.setBackground(rounded(Color.WHITE, 12)); pad(percent, 10, 5); progressTitle.addView(percent);
-        progress.addView(progressTitle);
-        progress.addView(space(7));
-        progress.addView(text(tr("数学学习到第 3 单元", "Math · Unit 3", "Matematika · Unit 3"), 22, INK, true));
-        progress.addView(space(12));
-        LinearLayout progressBar = row(); progressBar.setBackground(rounded(Color.argb(130, 255, 255, 255), 7));
-        View progressDone = new View(this); progressDone.setBackground(rounded(Color.rgb(255, 187, 63), 7));
-        progressBar.addView(progressDone, new LinearLayout.LayoutParams(0, dp(12), 72));
-        progressBar.addView(new Space(this), new LinearLayout.LayoutParams(0, dp(12), 28));
-        progress.addView(progressBar, new LinearLayout.LayoutParams(-1, dp(12)));
-        progress.addView(space(12));
-        TextView continueLink = text(tr("继续学习  →", "Continue learning  →", "Lanjut belajar  →"), 14, Color.WHITE, true);
-        continueLink.setGravity(Gravity.CENTER); continueLink.setBackground(rounded(PURPLE, 14));
-        continueLink.setOnClickListener(view -> showLesson()); continueLink.setPadding(0, dp(8), 0, dp(8)); progress.addView(continueLink, new LinearLayout.LayoutParams(-1, dp(44))); content.addView(progress);
+        TextView sparkle = text("✦", compactHeader ? 16 : 19, Color.rgb(255, 201, 39), true);
+        FrameLayout.LayoutParams sparkleParams = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT); sparkleParams.setMargins(dp(5), dp(4), 0, 0); top.addView(sparkle, sparkleParams);
+        TextView sparkleTwo = text("✦", compactHeader ? 14 : 17, Color.rgb(255, 201, 39), true);
+        FrameLayout.LayoutParams sparkleTwoParams = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.RIGHT); sparkleTwoParams.setMargins(0, 0, dp(selectorWidth + 8), dp(10)); top.addView(sparkleTwo, sparkleTwoParams);
+        content.addView(top);
 
-        content.addView(space(8)); content.addView(text(tr("🍭 今日课程", "🍭 Today's courses", "🍭 Pelajaran hari ini"), 22, INK, true));
-        content.addView(text(tr("小猴老师为你准备好啦", "Your monkey tutor picked these for you", "Guru monyet sudah menyiapkannya"), 13, MUTED, false)); content.addView(space(13));
+        LinearLayout progress = card(); progress.setBackground(gradient(Color.rgb(255, 247, 216), Color.rgb(255, 253, 239), 24)); pad(progress, 20, 19);
+        progress.addView(text(tr("🌟  今日学习进度", "🌟  Today's learning progress", "🌟  Progres belajar hari ini"), 15, Color.rgb(175, 113, 16), true));
+        progress.addView(space(10));
+        LinearLayout progressBody = row(); progressBody.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout progressCopy = column();
+        progressCopy.addView(text(tr("数学学习到第 3 单元", "Math learning · Unit 3", "Matematika · Unit 3"), 24, INK, true));
+        progressCopy.addView(space(15));
+        LinearLayout progressBar = row(); progressBar.setBackground(rounded(Color.rgb(255, 238, 188), 7));
+        View progressDone = new View(this); progressDone.setBackground(rounded(Color.rgb(255, 187, 43), 7));
+        progressBar.addView(progressDone, new LinearLayout.LayoutParams(0, dp(11), 72));
+        progressBar.addView(new Space(this), new LinearLayout.LayoutParams(0, dp(11), 28));
+        progressCopy.addView(progressBar, new LinearLayout.LayoutParams(-1, dp(11)));
+        progressCopy.addView(space(17));
+        TextView continueLink = text(tr("继续学习   →", "Continue learning   →", "Lanjut belajar   →"), 16, Color.WHITE, true);
+        continueLink.setGravity(Gravity.CENTER); continueLink.setBackground(gradient(Color.rgb(76, 174, 87), Color.rgb(63, 159, 74), 22));
+        continueLink.setOnClickListener(view -> showLesson()); progressCopy.addView(continueLink, new LinearLayout.LayoutParams(-1, dp(52)));
+        progressBody.addView(progressCopy, new LinearLayout.LayoutParams(0, -2, 1));
+        LearningProgressRing ring = new LearningProgressRing();
+        LinearLayout.LayoutParams ringParams = new LinearLayout.LayoutParams(dp(112), dp(112)); ringParams.setMargins(dp(14), 0, 0, 0);
+        progressBody.addView(ring, ringParams); progress.addView(progressBody); content.addView(progress);
+
+        content.addView(space(8));
+        LinearLayout courseHeading = row();
+        LinearLayout courseHeadingCopy = column();
+        courseHeadingCopy.addView(text(tr("🎯  今日课程", "🎯  Today's courses", "🎯  Pelajaran hari ini"), 22, INK, true));
+        courseHeadingCopy.addView(text(tr("布迪为你准备好啦", "Budi has everything ready", "Budi sudah menyiapkan semuanya"), 13, MUTED, false));
+        courseHeading.addView(courseHeadingCopy, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView viewAll = text(tr("查看全部  ›", "View all  ›", "Lihat semua  ›"), 13, PURPLE, true); viewAll.setGravity(Gravity.CENTER_VERTICAL); courseHeading.addView(viewAll);
+        content.addView(courseHeading); content.addView(space(13));
         String[] primarySubjects = {tr("语文", "Chinese", "Bahasa Mandarin"), tr("数学", "Mathematics", "Matematika"), tr("英语", "English", "Bahasa Inggris")};
         String[] juniorSubjects = {tr("语文", "Chinese", "Bahasa Mandarin"), tr("数学", "Mathematics", "Matematika"), tr("英语", "English", "Bahasa Inggris"), tr("物理", "Physics", "Fisika"), tr("化学", "Chemistry", "Kimia"), tr("生物", "Biology", "Biologi"), tr("历史", "History", "Sejarah")};
+        String[] primaryDescriptions = {tr("提升阅读与表达能力", "Build reading and expression skills", "Tingkatkan kemampuan membaca"), tr("掌握思维与计算技巧", "Master thinking and calculation", "Kuasai logika dan perhitungan"), tr("培养语言与应用能力", "Build practical language skills", "Kembangkan kemampuan bahasa")};
+        String[] juniorDescriptions = {tr("提升阅读与表达能力", "Build reading and expression skills", "Tingkatkan kemampuan membaca"), tr("掌握思维与计算技巧", "Master thinking and calculation", "Kuasai logika dan perhitungan"), tr("培养语言与应用能力", "Build practical language skills", "Kembangkan kemampuan bahasa"), tr("探索力与运动规律", "Explore force and motion", "Jelajahi gaya dan gerak"), tr("发现物质变化奥秘", "Discover how matter changes", "Temukan perubahan materi"), tr("认识生命与自然", "Understand life and nature", "Pahami kehidupan dan alam"), tr("穿越时间认识世界", "Explore the world through time", "Jelajahi dunia melalui waktu")};
         String[] subjects = selectedGrade <= 6 ? primarySubjects : juniorSubjects;
-        String[] subjectIcons = {"📖", "🔢", "🔤", "⚡", "🧪", "🌱", "🏺"};
+        String[] descriptions = selectedGrade <= 6 ? primaryDescriptions : juniorDescriptions;
+        String[] subjectIcons = {"📖", "1 2\n3 4", "abc", "⚡", "⚗", "🌱", "⌛"};
         int[] colors = {Color.rgb(255, 235, 215), Color.rgb(225, 246, 218), Color.rgb(216, 242, 252), Color.rgb(234, 228, 252), Color.rgb(255, 244, 195), Color.rgb(218, 245, 235), Color.rgb(255, 224, 224)};
+        int[] accentColors = {Color.rgb(255, 139, 112), Color.rgb(73, 199, 123), Color.rgb(69, 166, 239), Color.rgb(132, 104, 220), Color.rgb(229, 174, 49), Color.rgb(65, 170, 126), Color.rgb(212, 101, 136)};
         LinearLayout courseList = column(); pad(courseList, 2, 4);
         for (int i = 0; i < subjects.length; i++) {
-            LinearLayout subjectCard = row(); subjectCard.setGravity(Gravity.CENTER_VERTICAL); subjectCard.setBackground(rounded(colors[i], 20)); pad(subjectCard, 18, 14);
-            TextView subjectIcon = text(subjectIcons[i], 25, INK, false); subjectIcon.setGravity(Gravity.CENTER); subjectIcon.setBackground(rounded(Color.argb(145, 255, 255, 255), 15));
-            subjectCard.addView(subjectIcon, new LinearLayout.LayoutParams(dp(46), dp(46)));
+            LinearLayout subjectCard = row(); subjectCard.setGravity(Gravity.CENTER_VERTICAL); subjectCard.setBackground(gradient(colors[i], Color.argb(245, 255, 255, 255), 20)); pad(subjectCard, 16, 12);
+            TextView subjectIcon = text(subjectIcons[i], i == 1 ? 15 : 22, Color.WHITE, true); subjectIcon.setGravity(Gravity.CENTER); subjectIcon.setLineSpacing(0, .85f); subjectIcon.setBackground(rounded(accentColors[i], 14));
+            subjectCard.addView(subjectIcon, new LinearLayout.LayoutParams(dp(52), dp(52)));
             Space subjectGap = new Space(this); subjectCard.addView(subjectGap, new LinearLayout.LayoutParams(dp(12), 1));
-            TextView subjectName = text(subjects[i], 19, INK, true); subjectCard.addView(subjectName, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout subjectCopy = column(); subjectCopy.addView(text(subjects[i], 18, INK, true));
+            TextView description = text(descriptions[i], 12, MUTED, false); description.setMaxLines(1); subjectCopy.addView(description);
+            subjectCard.addView(subjectCopy, new LinearLayout.LayoutParams(0, -2, 1));
             int lessons = i == 1 ? 2 : 1;
-            TextView lessonCount = text(lessons + tr("课时", " lesson" + (lessons > 1 ? "s" : ""), " pelajaran"), 13, MUTED, true); lessonCount.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL); subjectCard.addView(lessonCount);
+            TextView lessonCount = text(lessons + tr("课时", " lesson" + (lessons > 1 ? "s" : ""), " pelajaran"), 13, accentColors[i], true); lessonCount.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL); lessonCount.setPadding(dp(5), 0, dp(8), 0); subjectCard.addView(lessonCount);
+            TextView arrow = text("›", 28, accentColors[i], true); arrow.setGravity(Gravity.CENTER); arrow.setBackground(rounded(Color.argb(220, 255, 255, 255), 20)); subjectCard.addView(arrow, new LinearLayout.LayoutParams(dp(40), dp(40)));
             final boolean math = i == 1; subjectCard.setOnClickListener(view -> { if (math) showGameMap(); else toast(tr("课程即将上线", "Course coming soon", "Pelajaran segera hadir")); });
             subjectCard.setElevation(dp(1));
-            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, dp(78)); cardParams.setMargins(0, 0, 0, dp(11)); courseList.addView(subjectCard, cardParams);
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, dp(86)); cardParams.setMargins(0, 0, 0, dp(10)); courseList.addView(subjectCard, cardParams);
         }
         content.addView(courseList, new LinearLayout.LayoutParams(-1, -2));
         content.addView(space(18));
     }
 
     private void showGameMap() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         root.removeAllViews();
         FrameLayout mapScreen = new FrameLayout(this); mapScreen.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
-        InteractiveGameMap map = new InteractiveGameMap(); mapScreen.addView(map, new FrameLayout.LayoutParams(-1, -1));
+        activeForestMap = new InteractiveGameMap(); mapScreen.addView(activeForestMap, new FrameLayout.LayoutParams(-1, -1));
+        int screenWidthDp = Math.round(getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density);
+        boolean compactHud = screenWidthDp < 500;
 
-        LinearLayout topBar = row(); topBar.setGravity(Gravity.CENTER_VERTICAL); pad(topBar, 12, 8);
-        Button back = button("‹", view -> showHome()); back.setTextSize(28); back.setTextColor(INK); back.setBackground(rounded(Color.argb(235, 255, 255, 255), 22));
-        topBar.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        TextView mapTitle = text(tr("数学冒险地图", "Math Adventure Map", "Peta Petualangan Matematika"), 19, Color.WHITE, true);
-        mapTitle.setShadowLayer(4, 1, 2, Color.rgb(26, 82, 35)); mapTitle.setPadding(dp(10), 0, 0, 0); topBar.addView(mapTitle, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView totalStars = text("★ " + totalAdventureStars(), 18, INK, true); totalStars.setGravity(Gravity.CENTER); totalStars.setBackground(rounded(Color.argb(240, 255, 247, 203), 18)); pad(totalStars, 13, 8);
-        topBar.addView(totalStars, new LinearLayout.LayoutParams(dp(82), dp(46)));
-        FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(-1, dp(70), Gravity.TOP); topParams.setMargins(dp(8), dp(8), dp(8), 0); mapScreen.addView(topBar, topParams);
-        TextView dragHint = text(tr("拖动地图探索全部关卡", "Drag to explore the full map", "Geser untuk menjelajahi seluruh peta"), 11, INK, true);
-        dragHint.setGravity(Gravity.CENTER); dragHint.setBackground(rounded(Color.argb(225, 255, 255, 255), 14)); pad(dragHint, 12, 7);
-        FrameLayout.LayoutParams hintParams = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL); hintParams.setMargins(0, 0, 0, dp(16)); mapScreen.addView(dragHint, hintParams);
+        LinearLayout topBar = row(); topBar.setGravity(Gravity.CENTER_VERTICAL); pad(topBar, 8, 6);
+        TextView back = text("‹", 38, Color.rgb(48, 90, 48), true); back.setGravity(Gravity.CENTER);
+        back.setBackground(rounded(Color.argb(244, 249, 255, 237), 22)); back.setElevation(dp(4)); back.setOnClickListener(view -> showHome());
+        topBar.addView(back, new LinearLayout.LayoutParams(dp(52), dp(52)));
+
+        LinearLayout chapter = row(); chapter.setGravity(Gravity.CENTER_VERTICAL); chapter.setBackground(rounded(Color.argb(205, 13, 91, 126), 22)); pad(chapter, 10, 5);
+        TextView tree = text("🌲", 26, Color.WHITE, false); tree.setGravity(Gravity.CENTER); tree.setBackground(rounded(Color.argb(100, 255, 255, 255), 18));
+        chapter.addView(tree, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        LinearLayout chapterCopy = column(); chapterCopy.setPadding(dp(9), 0, 0, 0);
+        TextView chapterTitle = text(tr("数学森林", "Math Forest", "Hutan Matematika"), 18, Color.WHITE, true); chapterTitle.setSingleLine(true); chapterCopy.addView(chapterTitle);
+        forestProgressText = text("", 11, Color.WHITE, true); forestProgressText.setSingleLine(true); chapterCopy.addView(forestProgressText);
+        chapter.addView(chapterCopy, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams chapterParams = new LinearLayout.LayoutParams(0, dp(58), 1); chapterParams.setMargins(dp(8), 0, compactHud ? 0 : dp(7), 0); topBar.addView(chapter, chapterParams);
+
+        forestStarCounter = forestHudPill("★ " + forestStars() + "  +", Color.rgb(255, 211, 51), view -> showStarGuide());
+        forestHeartCounter = forestHudPill("♥ " + forestHearts() + "  +", Color.rgb(255, 82, 82), view -> showHeartStore());
+        if (compactHud) {
+            LinearLayout resources = row(); resources.setGravity(Gravity.CENTER_VERTICAL);
+            resources.addView(forestStarCounter, new LinearLayout.LayoutParams(dp(88), dp(46)));
+            LinearLayout.LayoutParams compactHearts = new LinearLayout.LayoutParams(dp(78), dp(46)); compactHearts.setMargins(dp(6), 0, 0, 0); resources.addView(forestHeartCounter, compactHearts);
+            FrameLayout.LayoutParams resourcesParams = new FrameLayout.LayoutParams(dp(172), dp(48), Gravity.TOP | Gravity.RIGHT); resourcesParams.setMargins(0, dp(78), dp(9), 0); mapScreen.addView(resources, resourcesParams);
+        } else {
+            topBar.addView(forestStarCounter, new LinearLayout.LayoutParams(dp(88), dp(48)));
+            LinearLayout.LayoutParams heartsParams = new LinearLayout.LayoutParams(dp(78), dp(48)); heartsParams.setMargins(dp(6), 0, 0, 0); topBar.addView(forestHeartCounter, heartsParams);
+        }
+        FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(-1, dp(72), Gravity.TOP); topParams.setMargins(dp(7), dp(6), dp(7), 0); mapScreen.addView(topBar, topParams);
+
+        TextView chapterReward = text("🎁  " + tr("章节奖励", "Chapter reward", "Hadiah bab"), 14, Color.rgb(55, 91, 47), true);
+        chapterReward.setGravity(Gravity.CENTER); chapterReward.setBackground(rounded(Color.argb(242, 250, 255, 239), 22)); chapterReward.setElevation(dp(4)); chapterReward.setOnClickListener(view -> showChapterReward());
+        FrameLayout.LayoutParams rewardParams = new FrameLayout.LayoutParams(dp(132), dp(48), Gravity.TOP | Gravity.RIGHT); rewardParams.setMargins(0, dp(compactHud ? 132 : 82), dp(10), 0); mapScreen.addView(chapterReward, rewardParams);
+
+        LinearLayout dragHint = row(); dragHint.setGravity(Gravity.CENTER); dragHint.setBackground(rounded(Color.argb(239, 255, 255, 247), 22)); dragHint.setElevation(dp(4)); pad(dragHint, 13, 5);
+        TextView hand = text("☝", 22, Color.rgb(202, 155, 43), false); dragHint.addView(hand);
+        LinearLayout hintCopy = column(); hintCopy.setGravity(Gravity.CENTER); hintCopy.setPadding(dp(8), 0, 0, 0);
+        TextView hintLabel = text(tr("左右滑动探索地图", "Swipe to explore the map", "Geser untuk jelajah peta"), 12, Color.rgb(70, 76, 66), true); hintLabel.setGravity(Gravity.CENTER); hintCopy.addView(hintLabel);
+        forestPageDots = text("•  ●  •", 14, Color.rgb(83, 148, 65), true); forestPageDots.setGravity(Gravity.CENTER); hintCopy.addView(forestPageDots);
+        dragHint.addView(hintCopy);
+        FrameLayout.LayoutParams hintParams = new FrameLayout.LayoutParams(-2, dp(58), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL); hintParams.setMargins(0, 0, 0, dp(14)); mapScreen.addView(dragHint, hintParams);
+
+        TextView mapButton = text("🗺\n" + tr("地图", "Map", "Peta"), 13, Color.rgb(55, 91, 47), true); mapButton.setGravity(Gravity.CENTER); mapButton.setLineSpacing(0, .95f);
+        mapButton.setBackground(rounded(Color.argb(244, 250, 255, 239), 24)); mapButton.setElevation(dp(5)); mapButton.setOnClickListener(view -> showForestMiniMap());
+        FrameLayout.LayoutParams mapButtonParams = new FrameLayout.LayoutParams(dp(70), dp(78), Gravity.BOTTOM | Gravity.RIGHT); mapButtonParams.setMargins(0, 0, dp(12), dp(12)); mapScreen.addView(mapButton, mapButtonParams);
         root.addView(mapScreen);
+        refreshForestHud();
+    }
+
+    private TextView forestHudPill(String value, int accent, View.OnClickListener action) {
+        TextView pill = text(value, 17, Color.WHITE, true); pill.setGravity(Gravity.CENTER); pill.setSingleLine(true);
+        pill.setShadowLayer(3, 0, 2, Color.argb(160, 30, 55, 24)); pill.setBackground(rounded(Color.argb(205, 48, 72, 37), 22));
+        pill.setCompoundDrawablePadding(dp(3)); pill.setOnClickListener(action); pill.setElevation(dp(3));
+        return pill;
     }
 
     private void showLevelMission(int level) {
-        int earned = level == 1 ? 3 : level == 2 ? 2 : level == 3 ? level13Stars() : 0;
+        int earned = levelStars(level);
+        boolean unlocked = levelUnlocked(level);
         String[] titles = {
             tr("三角形的边", "Triangle Sides", "Sisi Segitiga"), tr("认识直角", "Right Angles", "Sudut Siku-siku"),
-            tr("勾股定理", "Pythagorean Theorem", "Teorema Pythagoras"), tr("求未知边", "Find a Side", "Mencari Sisi"),
-            tr("实际应用", "Real-life Uses", "Penerapan Nyata"), tr("综合训练", "Mixed Practice", "Latihan Gabungan"), tr("单元挑战", "Unit Challenge", "Tantangan Unit")
+            tr("勾股定理", "Pythagorean Theorem", "Teorema Pythagoras"), tr("面积公式", "Area Formula", "Rumus Luas"),
+            tr("周长挑战", "Perimeter", "Keliling"), tr("图形综合", "Mixed Shapes", "Bangun Gabungan"), tr("章节挑战", "Chapter Challenge", "Tantangan Bab")
         };
-        FrameLayout overlay = new FrameLayout(this); overlay.setBackgroundColor(Color.argb(100, 15, 38, 18)); overlay.setOnClickListener(view -> root.removeView(overlay));
-        LinearLayout sheet = column(); sheet.setBackground(rounded(Color.WHITE, 26)); sheet.setElevation(dp(14)); pad(sheet, 22, 20); sheet.setOnClickListener(view -> {});
-        LinearLayout heading = row();
-        LinearLayout headingCopy = column(); headingCopy.addView(text("1-" + level + "  " + titles[level - 1], 22, INK, true)); headingCopy.addView(text(tr("三星关卡任务", "Three-star mission", "Misi tiga bintang"), 13, PURPLE, true)); heading.addView(headingCopy, new LinearLayout.LayoutParams(0, -2, 1));
-        Button close = button("×", view -> root.removeView(overlay)); close.setTextSize(22); close.setTextColor(MUTED); close.setBackgroundColor(Color.TRANSPARENT); heading.addView(close, new LinearLayout.LayoutParams(dp(46), dp(46))); sheet.addView(heading); sheet.addView(space(12));
-        String[] tasks = {tr("看完本关教学视频", "Finish the lesson video", "Selesaikan video pelajaran"), tr("向 AI 学习伙伴提问一次", "Ask your AI partner once", "Tanya partner AI satu kali"), tr("答对所有随堂练习", "Get every practice question right", "Jawab semua latihan dengan benar")};
+        ForestSheetDialog dialog = openForestSheet("1-" + level + "  " + titles[level - 1], unlocked ? tr("三星关卡任务", "Three-star mission", "Misi tiga bintang") : tr("关卡尚未解锁", "Level locked", "Level terkunci"));
+        LinearLayout sheet = dialog.sheet;
+        if (!unlocked) {
+            LinearLayout locked = forestInfoRow("🔒", tr("完成前一关的 3 颗星", "Collect 3 stars in the previous level", "Kumpulkan 3 bintang di level sebelumnya"), tr("解锁后即可挑战本关", "This level opens automatically", "Level akan terbuka otomatis"));
+            sheet.addView(locked);
+            sheet.addView(space(14));
+            Button locate = button(tr("去看前一关", "Go to previous level", "Ke level sebelumnya"), view -> {
+                root.removeView(dialog.overlay); if (activeForestMap != null) activeForestMap.focusLevel(level - 1, true);
+            });
+            sheet.addView(locate, new LinearLayout.LayoutParams(-1, dp(54)));
+            return;
+        }
+
+        String[] tasks = level == 3 ? new String[]{
+            tr("看完本关教学视频", "Finish the lesson video", "Selesaikan video pelajaran"),
+            tr("向 AI 学习伙伴提问一次", "Ask your AI partner once", "Tanya partner AI satu kali"),
+            tr("答对所有随堂练习", "Get every practice question right", "Jawab semua latihan dengan benar")
+        } : new String[]{
+            tr("阅读本关知识卡", "Read the knowledge card", "Baca kartu pengetahuan"),
+            tr("完成互动问题", "Complete the challenge", "Selesaikan tantangan"),
+            tr("一次正确通关", "Answer correctly", "Jawab dengan benar")
+        };
         for (int i = 0; i < 3; i++) {
-            boolean done = level == 3 ? level13MissionDone(i) : i < earned; LinearLayout task = row(); task.setBackground(rounded(done ? Color.rgb(229, 248, 222) : Color.rgb(246, 247, 244), 15)); pad(task, 12, 10);
+            boolean done = level == 3 ? level13MissionDone(i) : earned == 3; LinearLayout task = row(); task.setBackground(rounded(done ? Color.rgb(229, 248, 222) : Color.rgb(246, 247, 244), 15)); pad(task, 12, 10);
             TextView star = text(done ? "★" : "☆", 22, done ? Color.rgb(255, 181, 25) : MUTED, true); task.addView(star, new LinearLayout.LayoutParams(dp(36), -2)); task.addView(text(tasks[i], 14, done ? INK : MUTED, done), new LinearLayout.LayoutParams(0, -2, 1));
             sheet.addView(task, new LinearLayout.LayoutParams(-1, dp(52))); sheet.addView(space(7));
         }
         sheet.addView(space(6));
-        if (level == 3) sheet.addView(button(tr("进入 1-3 勾股定理 →", "Enter 1-3 Pythagorean Theorem →", "Masuk 1-3 Teorema Pythagoras →"), view -> showLesson()), new LinearLayout.LayoutParams(-1, dp(56)));
-        else {
-            TextView status = text(earned == 3 ? tr("本关已获得全部星星", "All stars collected", "Semua bintang terkumpul") : earned > 0 ? tr("继续努力，再拿一颗星！", "One more star to go!", "Satu bintang lagi!") : tr("完成前置关卡后解锁", "Complete earlier levels to unlock", "Selesaikan level sebelumnya untuk membuka"), 13, MUTED, true);
-            status.setGravity(Gravity.CENTER); sheet.addView(status);
+        String action = earned == 3 ? tr("再挑战一次", "Replay challenge", "Ulangi tantangan") : tr("开始挑战  →", "Start challenge  →", "Mulai tantangan  →");
+        Button enter = button(level == 3 ? tr("进入 1-3 勾股定理  →", "Enter lesson 1-3  →", "Masuk pelajaran 1-3  →") : action, view -> {
+            root.removeView(dialog.overlay);
+            if (level == 3) showLesson(); else showQuickChallenge(level);
+        });
+        enter.setTextSize(16); sheet.addView(enter, new LinearLayout.LayoutParams(-1, dp(56)));
+    }
+
+    private class ForestSheetDialog {
+        final FrameLayout overlay;
+        final LinearLayout sheet;
+        ForestSheetDialog(FrameLayout overlay, LinearLayout sheet) { this.overlay = overlay; this.sheet = sheet; }
+    }
+
+    private ForestSheetDialog openForestSheet(String title, String subtitle) {
+        FrameLayout overlay = new FrameLayout(this); overlay.setBackgroundColor(Color.argb(115, 12, 34, 16)); overlay.setOnClickListener(view -> root.removeView(overlay));
+        LinearLayout sheet = column(); sheet.setBackground(rounded(Color.rgb(253, 255, 248), 26)); sheet.setElevation(dp(16)); pad(sheet, 20, 18); sheet.setOnClickListener(view -> {});
+        LinearLayout heading = row(); heading.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout copy = column(); copy.addView(text(title, 22, INK, true)); copy.addView(text(subtitle, 13, PURPLE, true)); heading.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView close = text("×", 27, MUTED, false); close.setGravity(Gravity.CENTER); close.setOnClickListener(view -> root.removeView(overlay)); heading.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        sheet.addView(heading); sheet.addView(space(12));
+        FrameLayout.LayoutParams sheetParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM); sheetParams.setMargins(dp(12), 0, dp(12), dp(12)); overlay.addView(sheet, sheetParams);
+        root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        return new ForestSheetDialog(overlay, sheet);
+    }
+
+    private LinearLayout forestInfoRow(String icon, String title, String detail) {
+        LinearLayout item = row(); item.setGravity(Gravity.CENTER_VERTICAL); item.setBackground(rounded(Color.rgb(238, 247, 229), 17)); pad(item, 12, 10);
+        TextView symbol = text(icon, 25, INK, false); symbol.setGravity(Gravity.CENTER); item.addView(symbol, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        LinearLayout copy = column(); copy.setPadding(dp(9), 0, 0, 0); copy.addView(text(title, 15, INK, true)); copy.addView(text(detail, 12, MUTED, false)); item.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+        return item;
+    }
+
+    private String[] quickLevelQuestion(int level) {
+        if (level == 1) return new String[]{tr("下列哪组长度能组成三角形？", "Which lengths can form a triangle?", "Panjang mana dapat membentuk segitiga?"), "2, 3, 6", "3, 4, 5", "1, 2, 4", "2, 2, 5", "2"};
+        if (level == 2) return new String[]{tr("一个直角是多少度？", "How many degrees are in a right angle?", "Berapa derajat sudut siku-siku?"), "45°", "60°", "90°", "120°", "3"};
+        if (level == 4) return new String[]{tr("三角形的面积公式是什么？", "What is the area formula for a triangle?", "Apa rumus luas segitiga?"), tr("底 × 高", "base × height", "alas × tinggi"), tr("底 × 高 ÷ 2", "base × height ÷ 2", "alas × tinggi ÷ 2"), tr("底 + 高", "base + height", "alas + tinggi"), tr("底 × 2", "base × 2", "alas × 2"), "2"};
+        if (level == 5) return new String[]{tr("边长为 3、4、5 的三角形，周长是多少？", "A triangle has sides 3, 4 and 5. What is its perimeter?", "Segitiga bersisi 3, 4, 5. Berapa kelilingnya?"), "10", "11", "12", "13", "3"};
+        if (level == 6) return new String[]{tr("直角三角形的两条直角边是 6 和 8，斜边是？", "A right triangle has legs 6 and 8. Its hypotenuse is?", "Sisi siku-siku 6 dan 8. Sisi miringnya?"), "9", "10", "11", "12", "2"};
+        return new String[]{tr("章节挑战：3² + 4² 等于多少？", "Chapter challenge: what is 3² + 4²?", "Tantangan bab: berapa 3² + 4²?"), "7", "12", "25", "49", "3"};
+    }
+
+    private void showQuickChallenge(int level) {
+        if (forestHearts() <= 0) { showHeartStore(); return; }
+        String[] challenge = quickLevelQuestion(level);
+        ForestSheetDialog dialog = openForestSheet("1-" + level + "  " + tr("互动挑战", "Interactive challenge", "Tantangan interaktif"), tr("答对获得 3 颗关卡星", "Answer correctly to earn 3 stars", "Jawab benar untuk 3 bintang"));
+        TextView question = text(challenge[0], 19, INK, true); question.setGravity(Gravity.CENTER); question.setBackground(rounded(Color.rgb(239, 248, 230), 18)); pad(question, 14, 15); dialog.sheet.addView(question);
+        dialog.sheet.addView(space(12));
+        for (int index = 1; index <= 4; index++) {
+            final int selected = index;
+            Button option = button((char) ('A' + index - 1) + "   " + challenge[index], view -> {
+                int correct = Integer.parseInt(challenge[5]);
+                if (selected != correct) {
+                    spendForestHeart();
+                    view.animate().translationX(dp(7)).setDuration(60).withEndAction(() -> view.animate().translationX(0).setDuration(80).start()).start();
+                    toast(tr("再想一想，体力 -1", "Try again. One heart used.", "Coba lagi. Satu hati terpakai."));
+                    if (forestHearts() <= 0) { root.removeView(dialog.overlay); showHeartStore(); }
+                    return;
+                }
+                boolean firstClear = levelStars(level) < 3;
+                SharedPreferences.Editor editor = prefs.edit().putInt("level_1_" + level + "_stars", 3);
+                if (firstClear) editor.putInt("forest_currency", forestStars() + 3);
+                editor.apply();
+                root.removeView(dialog.overlay); refreshForestHud();
+                toast(firstClear ? tr("三星通关！星星 +3", "Three-star clear! +3 stars", "Lulus tiga bintang! +3") : tr("复习完成！", "Review complete!", "Ulasan selesai!"));
+                int next = Math.min(7, level + 1); if (activeForestMap != null) activeForestMap.focusLevel(next, true);
+            });
+            option.setTextColor(INK); option.setBackground(rounded(Color.WHITE, 16)); option.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(54)); params.setMargins(0, 0, 0, dp(8)); dialog.sheet.addView(option, params);
         }
-        FrameLayout.LayoutParams sheetParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM); sheetParams.setMargins(dp(12), 0, dp(12), dp(12)); overlay.addView(sheet, sheetParams); root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void showStarGuide() {
+        ForestSheetDialog dialog = openForestSheet(tr("星星中心", "Star center", "Pusat bintang"), tr("学习和挑战都能获得星星", "Earn stars by learning and playing", "Dapatkan bintang dari belajar"));
+        dialog.sheet.addView(forestInfoRow("★", tr("完成关卡任务", "Complete level missions", "Selesaikan misi level"), tr("每个任务 +1 星", "+1 star per mission", "+1 bintang per misi")));
+        dialog.sheet.addView(space(8)); dialog.sheet.addView(forestInfoRow("🎯", tr("三星通关", "Clear a quick challenge", "Selesaikan tantangan"), tr("首次通关 +3 星", "+3 stars on first clear", "+3 bintang pertama")));
+        dialog.sheet.addView(space(8)); dialog.sheet.addView(forestInfoRow("🎁", tr("领取森林奖励", "Claim forest rewards", "Ambil hadiah hutan"), tr("宝箱和章节奖励可领取", "Chest and chapter bonuses", "Bonus peti dan bab")));
+    }
+
+    private void showHeartStore() {
+        ForestSheetDialog dialog = openForestSheet(tr("体力补给站", "Heart station", "Stasiun hati"), tr("答错挑战题会消耗 1 点体力", "A wrong answer costs one heart", "Jawaban salah memakai satu hati"));
+        dialog.sheet.addView(forestInfoRow("♥", tr("当前体力：", "Current hearts: ", "Hati saat ini: ") + forestHearts() + "/" + MAX_FOREST_HEARTS, tr("星星余额：", "Star balance: ", "Saldo bintang: ") + forestStars()));
+        dialog.sheet.addView(space(14));
+        if (forestHearts() >= MAX_FOREST_HEARTS) {
+            TextView full = text(tr("体力已满，继续探索吧！", "Hearts are full. Keep exploring!", "Hati penuh. Lanjut menjelajah!"), 15, PURPLE, true); full.setGravity(Gravity.CENTER); dialog.sheet.addView(full);
+            return;
+        }
+        Button refill = button(tr("使用 20 星补充 1 点体力", "Spend 20 stars for 1 heart", "Gunakan 20 bintang untuk 1 hati"), view -> {
+            if (forestStars() < 20) { toast(tr("星星不足", "Not enough stars", "Bintang tidak cukup")); return; }
+            prefs.edit().putInt("forest_currency", forestStars() - 20).putInt("forest_hearts", Math.min(MAX_FOREST_HEARTS, forestHearts() + 1)).apply();
+            root.removeView(dialog.overlay); refreshForestHud(); toast(tr("体力 +1", "Heart +1", "Hati +1"));
+        });
+        dialog.sheet.addView(refill, new LinearLayout.LayoutParams(-1, dp(54)));
+    }
+
+    private void showTreasureReward() {
+        boolean ready = completedForestLevels() >= 5;
+        boolean claimed = prefs.getBoolean("forest_chest_claimed", false);
+        ForestSheetDialog dialog = openForestSheet(tr("森林宝箱", "Forest chest", "Peti hutan"), claimed ? tr("奖励已领取", "Reward already claimed", "Hadiah sudah diambil") : ready ? tr("第 5 关奖励已解锁", "Level 5 reward unlocked", "Hadiah level 5 terbuka") : tr("通过第 5 关解锁", "Clear level 5 to unlock", "Lewati level 5 untuk membuka"));
+        dialog.sheet.addView(forestInfoRow("🎁", tr("宝箱奖励", "Chest reward", "Hadiah peti"), tr("25 星星 + 体力全满", "25 stars + full hearts", "25 bintang + hati penuh")));
+        dialog.sheet.addView(space(14));
+        if (!ready || claimed) return;
+        Button claim = button(tr("打开宝箱", "Open chest", "Buka peti"), view -> {
+            prefs.edit().putBoolean("forest_chest_claimed", true).putInt("forest_currency", forestStars() + 25).putInt("forest_hearts", MAX_FOREST_HEARTS).apply();
+            root.removeView(dialog.overlay); refreshForestHud(); toast(tr("宝箱已打开：星星 +25，体力已补满", "Chest opened: +25 stars and full hearts", "Peti dibuka: +25 bintang dan hati penuh"));
+        });
+        dialog.sheet.addView(claim, new LinearLayout.LayoutParams(-1, dp(54)));
+    }
+
+    private void showChapterReward() {
+        boolean ready = completedForestLevels() == 7;
+        boolean claimed = prefs.getBoolean("forest_chapter_reward_claimed", false);
+        ForestSheetDialog dialog = openForestSheet(tr("第 1 章奖励", "Chapter 1 reward", "Hadiah Bab 1"), chapterEarnedStars() + "/21 ★  ·  " + chapterCompletionPercent() + "%");
+        dialog.sheet.addView(forestInfoRow("🏆", tr("点亮全部 21 颗关卡星", "Light all 21 level stars", "Nyalakan semua 21 bintang"), tr("奖励：50 星星 + 章节勋章", "Reward: 50 stars + chapter badge", "Hadiah: 50 bintang + lencana")));
+        dialog.sheet.addView(space(12));
+        LinearLayout progress = row(); progress.setBackground(rounded(Color.rgb(226, 235, 216), 7));
+        View done = new View(this); done.setBackground(rounded(Color.rgb(91, 169, 88), 7)); progress.addView(done, new LinearLayout.LayoutParams(0, dp(12), Math.max(1, chapterEarnedStars()))); progress.addView(new Space(this), new LinearLayout.LayoutParams(0, dp(12), Math.max(1, 21 - chapterEarnedStars()))); dialog.sheet.addView(progress, new LinearLayout.LayoutParams(-1, dp(12)));
+        dialog.sheet.addView(space(14));
+        if (!ready || claimed) {
+            TextView status = text(claimed ? tr("章节奖励已领取", "Chapter reward claimed", "Hadiah bab diambil") : tr("继续完成后续关卡即可领取", "Complete the remaining levels to claim", "Selesaikan level tersisa"), 14, MUTED, true); status.setGravity(Gravity.CENTER); dialog.sheet.addView(status); return;
+        }
+        Button claim = button(tr("领取章节奖励", "Claim chapter reward", "Ambil hadiah bab"), view -> {
+            prefs.edit().putBoolean("forest_chapter_reward_claimed", true).putInt("forest_currency", forestStars() + 50).apply(); root.removeView(dialog.overlay); refreshForestHud(); toast(tr("章节奖励已领取，星星 +50", "Chapter reward claimed: +50 stars", "Hadiah bab: +50 bintang"));
+        }); dialog.sheet.addView(claim, new LinearLayout.LayoutParams(-1, dp(54)));
+    }
+
+    private void showForestMiniMap() {
+        ForestSheetDialog dialog = openForestSheet(tr("数学森林地图", "Math Forest map", "Peta Hutan Matematika"), tr("选择关卡快速定位", "Choose a level to jump there", "Pilih level untuk berpindah"));
+        GridLayout grid = new GridLayout(this); grid.setColumnCount(4); grid.setUseDefaultMargins(true);
+        for (int level = 1; level <= 7; level++) {
+            final int selected = level; boolean unlocked = levelUnlocked(level); int stars = levelStars(level);
+            TextView node = text((unlocked ? "" : "🔒 ") + "1-" + level + "\n" + (stars == 3 ? "★★★" : stars + "/3 ★"), 13, unlocked ? INK : MUTED, true);
+            node.setGravity(Gravity.CENTER); node.setBackground(rounded(unlocked ? Color.rgb(228, 247, 218) : Color.rgb(237, 239, 234), 16));
+            node.setOnClickListener(view -> { root.removeView(dialog.overlay); if (activeForestMap != null) activeForestMap.focusLevel(selected, true); });
+            GridLayout.LayoutParams params = new GridLayout.LayoutParams(); params.width = 0; params.height = dp(70); params.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f); grid.addView(node, params);
+        }
+        dialog.sheet.addView(grid, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void showLesson() {
@@ -926,9 +1387,9 @@ public class MainActivity extends Activity {
         content.addView(missionCard);
 
         video.setOnCompletionListener(mp -> {
-            prefs.edit().putBoolean("level_1_3_video", true).apply();
+            boolean newlyEarned = completeLevel13Mission("level_1_3_video");
             refreshLessonMission.run();
-            toast(tr("视频看完啦，第一颗星已点亮！", "Video complete—your first star is lit!", "Video selesai—bintang pertama menyala!"));
+            toast(newlyEarned ? tr("视频看完啦，星星 +1！", "Video complete—star +1!", "Video selesai—bintang +1!") : tr("视频复习完成", "Video review complete", "Ulasan video selesai"));
         });
 
         LinearLayout tutor = card();
@@ -937,7 +1398,7 @@ public class MainActivity extends Activity {
         ImageView tutorMonkey = new ImageView(this); loadAnimatedMonkey(tutorMonkey);
         tutorHeading.addView(tutorMonkey, new LinearLayout.LayoutParams(dp(56), dp(56)));
         LinearLayout tutorCopy = column(); tutorCopy.setPadding(dp(10), 0, 0, 0);
-        tutorCopy.addView(text(tr("小猴 AI 学习伙伴", "Monkey AI Study Buddy", "Teman Belajar AI Monyet"), 18, INK, true));
+        tutorCopy.addView(text(tr("布迪 AI 学习伙伴", "Budi AI Study Buddy", "Budi, Teman Belajar AI"), 18, INK, true));
         tutorCopy.addView(text(tr("哪里没听懂？现在就问我", "What is unclear? Ask me now", "Ada yang belum jelas? Tanya aku"), 13, MUTED, false));
         tutorHeading.addView(tutorCopy, new LinearLayout.LayoutParams(0, -2, 1)); tutor.addView(tutorHeading); tutor.addView(space(10));
         EditText input = new EditText(this); input.setHint(tr("例如：为什么要平方？", "For example: Why do we square?", "Contoh: Mengapa harus dikuadratkan?"));
@@ -945,15 +1406,46 @@ public class MainActivity extends Activity {
         tutor.addView(input, new LinearLayout.LayoutParams(-1, dp(58))); tutor.addView(space(9));
         TextView tutorReply = text(tr("记住：勾股定理只适用于直角三角形。a² + b² = c²，其中 c 是斜边。", "Remember: the theorem applies only to right triangles. a² + b² = c², where c is the hypotenuse.", "Ingat: teorema ini hanya berlaku pada segitiga siku-siku. a² + b² = c², dan c adalah sisi miring."), 13, INK, false);
         tutorReply.setBackground(rounded(Color.WHITE, 14)); pad(tutorReply, 12, 10); tutorReply.setVisibility(View.GONE);
-        tutor.addView(button(tr("问问小猴伙伴", "Ask my study buddy", "Tanya teman belajarku"), view -> {
-            if (input.getText().toString().trim().isEmpty()) {
+        String askLabel = tr("问问布迪", "Ask Budi", "Tanya Budi");
+        Button askButton = button(askLabel, null);
+        askButton.setOnClickListener(view -> {
+            String question = input.getText().toString().trim();
+            if (question.isEmpty()) {
                 toast(tr("先写下你的问题吧", "Type a question first", "Tulis pertanyaanmu dulu"));
                 return;
             }
-            prefs.edit().putBoolean("level_1_3_ai", true).apply();
-            tutorReply.setVisibility(View.VISIBLE); refreshLessonMission.run();
-            toast(tr("提问完成，第二颗星已更新！", "Question asked—your star is updated!", "Pertanyaan terkirim—bintangmu diperbarui!"));
-        }), new LinearLayout.LayoutParams(-1, dp(52)));
+            if (!DeepSeekClient.isConfigured()) {
+                toast(tr("尚未配置 DeepSeek 密钥", "DeepSeek key is not configured", "Kunci DeepSeek belum dikonfigurasi"));
+                return;
+            }
+
+            askButton.setEnabled(false); input.setEnabled(false);
+            askButton.setText(tr("布迪正在思考…", "Budi is thinking…", "Budi sedang berpikir…"));
+            tutorReply.setText(tr("正在结合视频内容回答…", "Answering with the video context…", "Menjawab berdasarkan konteks video…"));
+            tutorReply.setVisibility(View.VISIBLE);
+            DeepSeekClient.ask(question, lang, video.getCurrentPosition(), new DeepSeekClient.Callback() {
+                @Override public void onSuccess(String answer) {
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        LearningHistoryStore.add(prefs, "video", question, answer);
+                        tutorReply.setText(answer);
+                        askButton.setEnabled(true); input.setEnabled(true); askButton.setText(askLabel);
+                        boolean newlyEarned = completeLevel13Mission("level_1_3_ai");
+                        refreshLessonMission.run();
+                        toast(newlyEarned ? tr("回答完成，星星 +1！", "Answered—star +1!", "Terjawab—bintang +1!") : tr("提问任务已完成", "Question mission already complete", "Misi bertanya sudah selesai"));
+                    });
+                }
+
+                @Override public void onError(String message) {
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        tutorReply.setText(tr("暂时无法回答，请检查网络或稍后重试。", "Unable to answer right now. Check the network and try again.", "Belum dapat menjawab. Periksa jaringan lalu coba lagi.") + "\n" + message);
+                        askButton.setEnabled(true); input.setEnabled(true); askButton.setText(askLabel);
+                    });
+                }
+            });
+        });
+        tutor.addView(askButton, new LinearLayout.LayoutParams(-1, dp(52)));
         tutor.addView(space(9)); tutor.addView(tutorReply);
         content.addView(tutor);
 
@@ -962,16 +1454,25 @@ public class MainActivity extends Activity {
         content.addView(space(18));
     }
 
-    private void startQuiz(){quizIndex=0;quizScore=0;showQuestion();}
+    private void startQuiz(){if(forestHearts()<=0){showHeartStore();return;}quizIndex=0;quizScore=0;showQuestion();}
     private void showQuestion(){
         LinearLayout content=page(tr("课后测验","Lesson Quiz","Kuis Pelajaran"),true); String[] q=question(quizIndex);
         content.addView(text(tr("第 ","Question ","Soal ")+(quizIndex+1)+" / 3",14,PURPLE,true)); content.addView(space(10)); content.addView(text(q[0],20,INK,true)); content.addView(space(16));
         for(int i=1;i<=4;i++){final int answer=i;Button option=button((char)('A'+i-1)+"  "+q[i],v->answer(answer,Integer.parseInt(q[5]),q[0]));option.setTextColor(INK);option.setBackgroundColor(Color.WHITE);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(58));lp.setMargins(0,0,0,dp(9));content.addView(option,lp);}
     }
-    private void answer(int selected,int correct,String question){if(selected==correct)quizScore++;else{String old=prefs.getString("mistakes","");if(!old.contains(question))prefs.edit().putString("mistakes",old+question+"\n").apply();}quizIndex++;if(quizIndex<3)showQuestion();else showResult();}
+    private void answer(int selected,int correct,String question){
+        if(selected==correct) quizScore++;
+        else {
+            String old=prefs.getString("mistakes","");
+            if(!old.contains(question)) prefs.edit().putString("mistakes",old+question+"\n").apply();
+            spendForestHeart();
+        }
+        quizIndex++;
+        if(quizIndex<3) showQuestion(); else showResult();
+    }
     private void showResult() {
         boolean perfect = quizScore == 3;
-        if (perfect) prefs.edit().putBoolean("level_1_3_practice", true).apply();
+        if (perfect) completeLevel13Mission("level_1_3_practice");
         LinearLayout content = page(tr("测试结果", "Quiz Result", "Hasil Kuis"), true);
         content.setGravity(Gravity.CENTER_HORIZONTAL); content.addView(space(28));
         TextView rewardStar = text(perfect ? "★" : "☆", 62, perfect ? Color.rgb(255, 177, 18) : MUTED, true); rewardStar.setGravity(Gravity.CENTER); content.addView(rewardStar);
@@ -1105,13 +1606,153 @@ public class MainActivity extends Activity {
         content.addView(submit, new LinearLayout.LayoutParams(-1, dp(56)));
     }
 
+    private void showPhotoQuestion() {
+        LinearLayout content = page(tr("扫描", "Scan", "Pindai"), true);
+        content.addView(text(tr("拍下或选择一道题，布迪会识别题目并分步骤讲解。", "Take or choose a problem and Budi will explain it step by step.", "Ambil atau pilih foto soal dan Budi akan menjelaskannya bertahap."), 14, MUTED, false));
+        content.addView(space(13));
+
+        questionPhotoPreview = new ImageView(this);
+        questionPhotoPreview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        questionPhotoPreview.setBackground(rounded(Color.rgb(231, 242, 235), 20));
+        if (questionPhotoBitmap != null) questionPhotoPreview.setImageBitmap(questionPhotoBitmap);
+        else questionPhotoPreview.setImageResource(android.R.drawable.ic_menu_camera);
+        content.addView(questionPhotoPreview, new LinearLayout.LayoutParams(-1, dp(240)));
+        content.addView(space(10));
+
+        LinearLayout sourceButtons = row();
+        Button camera = button(tr("📷  拍照", "📷  Camera", "📷  Kamera"), view -> {
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            if (intent.resolveActivity(getPackageManager()) != null) startActivityForResult(intent, REQUEST_CAPTURE_QUESTION);
+            else toast(tr("没有可用的相机应用", "No camera app is available", "Aplikasi kamera tidak tersedia"));
+        });
+        Button gallery = button(tr("🖼  从相册选择", "🖼  Choose photo", "🖼  Pilih foto"), view -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("image/*");
+            startActivityForResult(intent, REQUEST_PICK_QUESTION);
+        });
+        LinearLayout.LayoutParams sourceButtonParams = new LinearLayout.LayoutParams(0, dp(52), 1);
+        sourceButtonParams.setMargins(0, 0, dp(5), 0); sourceButtons.addView(camera, sourceButtonParams);
+        LinearLayout.LayoutParams galleryParams = new LinearLayout.LayoutParams(0, dp(52), 1);
+        galleryParams.setMargins(dp(5), 0, 0, 0); sourceButtons.addView(gallery, galleryParams);
+        content.addView(sourceButtons); content.addView(space(12));
+
+        questionPhotoPrompt = new EditText(this);
+        questionPhotoPrompt.setHint(tr("可以补充：请解答图片中的题目", "Optional: Please solve the problem in the image", "Opsional: Tolong jawab soal pada gambar"));
+        questionPhotoPrompt.setTextColor(INK); questionPhotoPrompt.setHintTextColor(MUTED);
+        questionPhotoPrompt.setBackground(rounded(Color.WHITE, 15)); pad(questionPhotoPrompt, 13, 9);
+        content.addView(questionPhotoPrompt, new LinearLayout.LayoutParams(-1, dp(64)));
+        content.addView(space(9));
+
+        questionPhotoAnswer = text("", 14, INK, false);
+        questionPhotoAnswer.setBackground(rounded(Color.WHITE, 16)); pad(questionPhotoAnswer, 14, 12);
+        questionPhotoAnswer.setVisibility(View.GONE);
+        String submitLabel = tr("让布迪解答", "Ask Budi to solve it", "Minta Budi menjawab");
+        questionPhotoSubmit = button(submitLabel, view -> {
+            if (questionPhotoBitmap == null) {
+                toast(tr("请先拍照或选择题目图片", "Take or choose a photo first", "Ambil atau pilih foto terlebih dahulu"));
+                return;
+            }
+            if (!QwenVisionClient.isConfigured()) {
+                toast(tr("尚未配置 Qwen 密钥", "Qwen key is not configured", "Kunci Qwen belum dikonfigurasi"));
+                return;
+            }
+            String prompt = questionPhotoPrompt.getText().toString().trim();
+            if (prompt.isEmpty()) prompt = tr("请识别并分步骤解答图片中的题目。", "Identify and solve the problem step by step.", "Kenali dan jawab soal pada gambar secara bertahap.");
+            final String submittedQuestion = prompt;
+            questionPhotoSubmit.setEnabled(false); questionPhotoPrompt.setEnabled(false);
+            questionPhotoSubmit.setText(tr("正在识题…", "Reading the problem…", "Membaca soal…"));
+            questionPhotoAnswer.setText(tr("图片正在发送给 Qwen 进行识别和解答…", "Sending the image to Qwen for analysis…", "Mengirim gambar ke Qwen untuk dianalisis…"));
+            questionPhotoAnswer.setVisibility(View.VISIBLE);
+            QwenVisionClient.answer(questionPhotoBitmap, submittedQuestion, lang, new QwenVisionClient.Callback() {
+                @Override public void onSuccess(String answer) {
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed() || questionPhotoAnswer == null || !questionPhotoAnswer.isAttachedToWindow()) return;
+                        LearningHistoryStore.add(prefs, "photo", submittedQuestion, answer);
+                        questionPhotoAnswer.setText(answer);
+                        questionPhotoSubmit.setEnabled(true); questionPhotoPrompt.setEnabled(true); questionPhotoSubmit.setText(submitLabel);
+                    });
+                }
+
+                @Override public void onError(String message) {
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed() || questionPhotoAnswer == null || !questionPhotoAnswer.isAttachedToWindow()) return;
+                        questionPhotoAnswer.setText(tr("暂时无法识别，请检查图片、网络或 API Host 后重试。", "Unable to analyze it. Check the image, network, or API Host and try again.", "Belum dapat menganalisis. Periksa gambar, jaringan, atau API Host.") + "\n" + message);
+                        questionPhotoSubmit.setEnabled(true); questionPhotoPrompt.setEnabled(true); questionPhotoSubmit.setText(submitLabel);
+                    });
+                }
+            });
+        });
+        content.addView(questionPhotoSubmit, new LinearLayout.LayoutParams(-1, dp(54)));
+        content.addView(space(9)); content.addView(questionPhotoAnswer);
+        content.addView(space(8));
+        content.addView(text(tr("隐私提示：所选图片会发送到阿里云 Qwen 服务进行分析，请勿上传包含个人隐私的信息。", "Privacy: the selected image is sent to Alibaba Cloud Qwen for analysis. Do not upload personal information.", "Privasi: gambar dikirim ke Alibaba Cloud Qwen untuk dianalisis. Jangan unggah informasi pribadi."), 11, MUTED, false));
+        content.addView(space(18));
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK) return;
+        try {
+            Bitmap image = null;
+            if (requestCode == REQUEST_CAPTURE_QUESTION && data != null && data.getExtras() != null) {
+                Object thumbnail = data.getExtras().get("data");
+                if (thumbnail instanceof Bitmap) image = (Bitmap) thumbnail;
+            } else if (requestCode == REQUEST_PICK_QUESTION && data != null && data.getData() != null) {
+                image = decodeQuestionImage(data.getData());
+            }
+            if (image == null) {
+                toast(tr("没有读取到图片，请重试", "No image was received. Try again.", "Gambar tidak terbaca. Coba lagi."));
+                return;
+            }
+            questionPhotoBitmap = resizeQuestionImage(image, 1600);
+            if (questionPhotoPreview != null && questionPhotoPreview.isAttachedToWindow()) {
+                questionPhotoPreview.setImageBitmap(questionPhotoBitmap);
+            }
+        } catch (Exception error) {
+            toast(tr("图片读取失败", "Unable to read the image", "Gagal membaca gambar") + ": " + error.getMessage());
+        }
+    }
+
+    private Bitmap decodeQuestionImage(Uri uri) throws Exception {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ImageDecoder.Source source = ImageDecoder.createSource(getContentResolver(), uri);
+            return ImageDecoder.decodeBitmap(source, (decoder, info, imageSource) -> {
+                int longest = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                decoder.setTargetSampleSize(Math.max(1, longest / 1800));
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            });
+        }
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            return BitmapFactory.decodeStream(input);
+        }
+    }
+
+    private Bitmap resizeQuestionImage(Bitmap source, int maxSide) {
+        int width = source.getWidth(), height = source.getHeight();
+        int longest = Math.max(width, height);
+        if (longest <= maxSide) return source;
+        float scale = maxSide / (float) longest;
+        return Bitmap.createScaledBitmap(source, Math.round(width * scale), Math.round(height * scale), true);
+    }
+
     private void showPlan() { showPlan(0); }
 
     private void showPlan(int monthOffset) {
+        Calendar month = Calendar.getInstance();
+        month.set(Calendar.DAY_OF_MONTH, 1); month.add(Calendar.MONTH, monthOffset);
+        Calendar today = Calendar.getInstance();
+        boolean currentMonth = month.get(Calendar.YEAR) == today.get(Calendar.YEAR)
+            && month.get(Calendar.MONTH) == today.get(Calendar.MONTH);
+        showPlan(monthOffset, currentMonth ? today.get(Calendar.DAY_OF_MONTH) : 1);
+    }
+
+    private void showPlan(int monthOffset, int selectedDay) {
         LinearLayout content = page(tr("学习计划", "Learning Plan", "Rencana Belajar"), false, 1);
         Calendar shownMonth = Calendar.getInstance();
         shownMonth.set(Calendar.DAY_OF_MONTH, 1);
         shownMonth.add(Calendar.MONTH, monthOffset);
+        selectedDay = Math.max(1, Math.min(shownMonth.getActualMaximum(Calendar.DAY_OF_MONTH), selectedDay));
+        final int chosenDay = selectedDay;
 
         LinearLayout calendarCard = card();
         LinearLayout monthHeader = row();
@@ -1150,25 +1791,47 @@ public class MainActivity extends Activity {
         for (int day = 1; day <= maxDay; day++) {
             TextView date = text(String.valueOf(day), 14, INK, false);
             date.setGravity(Gravity.CENTER);
+            boolean isSelected = day == chosenDay;
             boolean isToday = shownMonth.get(Calendar.YEAR) == today.get(Calendar.YEAR)
                 && shownMonth.get(Calendar.MONTH) == today.get(Calendar.MONTH)
                 && day == today.get(Calendar.DAY_OF_MONTH);
-            if (isToday) {
+            if (isSelected) {
                 date.setTextColor(Color.WHITE);
                 date.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
                 date.setBackground(rounded(PURPLE, 18));
+            } else if (isToday) {
+                date.setTextColor(PURPLE);
+                date.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                date.setBackground(rounded(Color.rgb(229, 248, 222), 18));
             }
+            final int clickedDay = day;
+            date.setOnClickListener(view -> showPlan(monthOffset, clickedDay));
             calendar.addView(date, calendarCellParams(dp(46)));
         }
         calendarCard.addView(calendar, new LinearLayout.LayoutParams(-1, -2));
         content.addView(calendarCard);
 
-        content.addView(text(tr("今日安排", "Today's plan", "Rencana hari ini"), 17, INK, true));
+        Calendar selectedDate = (Calendar) shownMonth.clone(); selectedDate.set(Calendar.DAY_OF_MONTH, chosenDay);
+        boolean selectedIsToday = selectedDate.get(Calendar.YEAR) == today.get(Calendar.YEAR)
+            && selectedDate.get(Calendar.MONTH) == today.get(Calendar.MONTH)
+            && selectedDate.get(Calendar.DAY_OF_MONTH) == today.get(Calendar.DAY_OF_MONTH);
+        String selectedLabel = new SimpleDateFormat(lang.equals("zh") ? "M月d日" : lang.equals("id") ? "d MMM" : "MMM d", locale).format(selectedDate.getTime());
+        String scheduleTitle = selectedIsToday
+            ? tr("今日安排", "Today's plan", "Rencana hari ini")
+            : tr(selectedLabel + "安排", selectedLabel + " plan", "Rencana " + selectedLabel);
+        content.addView(text(scheduleTitle, 17, INK, true));
         content.addView(space(10));
-        LinearLayout lesson = card();
-        lesson.addView(text(tr("数学 · 勾股定理", "Math · Pythagorean theorem", "Matematika · Teorema Pythagoras"), 17, INK, true));
-        lesson.addView(text(tr("完成教学视频和随堂练习", "Complete the lesson video and practice", "Selesaikan video pelajaran dan latihan"), 13, MUTED, false));
-        content.addView(lesson);
+        if (selectedIsToday) {
+            LinearLayout lesson = card();
+            lesson.addView(text(tr("数学 · 勾股定理", "Math · Pythagorean theorem", "Matematika · Teorema Pythagoras"), 17, INK, true));
+            lesson.addView(text(tr("完成教学视频和随堂练习", "Complete the lesson video and practice", "Selesaikan video pelajaran dan latihan"), 13, MUTED, false));
+            content.addView(lesson);
+        } else {
+            LinearLayout emptyPlan = card(); emptyPlan.setGravity(Gravity.CENTER);
+            TextView emptyIcon = text("🗓", 30, INK, false); emptyIcon.setGravity(Gravity.CENTER); emptyPlan.addView(emptyIcon);
+            TextView emptyText = text(tr("这一天暂无学习安排", "No learning plan for this day", "Belum ada rencana belajar untuk hari ini"), 14, MUTED, true);
+            emptyText.setGravity(Gravity.CENTER); emptyPlan.addView(emptyText); content.addView(emptyPlan);
+        }
     }
 
     private GridLayout.LayoutParams calendarCellParams(int height) {
@@ -1242,6 +1905,95 @@ public class MainActivity extends Activity {
         grade.addView(text("A+", 42, PURPLE, true));
         grade.addView(text(tr("综合得分 92 · 表现优秀", "Score 92 · Excellent", "Skor 92 · Sangat baik"), 16, INK, true));
         content.addView(grade);
+
+        JSONArray history = LearningHistoryStore.recent(prefs);
+        content.addView(text(tr("最近问过的问题", "Recent questions", "Pertanyaan terbaru"), 19, INK, true));
+        content.addView(space(9));
+        if (history.length() == 0) {
+            LinearLayout empty = card();
+            empty.addView(text(tr("还没有问答记录", "No question history yet", "Belum ada riwayat pertanyaan"), 15, MUTED, true));
+            empty.addView(text(tr("在视频学习或拍照搜题中完成提问后，会自动出现在这里。", "Completed video and photo questions will appear here.", "Pertanyaan video dan foto akan muncul di sini."), 12, MUTED, false));
+            content.addView(empty);
+        } else {
+            int visibleCount = Math.min(5, history.length());
+            Locale locale = lang.equals("en") ? Locale.ENGLISH : lang.equals("id") ? new Locale("id", "ID") : Locale.CHINA;
+            SimpleDateFormat timeFormat = new SimpleDateFormat("MM-dd HH:mm", locale);
+            for (int index = 0; index < visibleCount; index++) {
+                JSONObject record = history.optJSONObject(index);
+                if (record == null) continue;
+                String source = record.optString("source");
+                String sourceLabel = source.equals("photo")
+                    ? tr("📷 拍照搜题", "📷 Photo question", "📷 Pertanyaan foto")
+                    : tr("▶ 视频问答", "▶ Video question", "▶ Pertanyaan video");
+                String time = timeFormat.format(new java.util.Date(record.optLong("createdAt", 0)));
+                LinearLayout recent = card();
+                LinearLayout recentHeading = row();
+                recentHeading.addView(text(sourceLabel, 12, PURPLE, true), new LinearLayout.LayoutParams(0, -2, 1));
+                recentHeading.addView(text(time, 11, MUTED, false)); recent.addView(recentHeading); recent.addView(space(7));
+                recent.addView(text(record.optString("question"), 15, INK, true));
+                content.addView(recent);
+            }
+        }
+
+        content.addView(text(tr("AI 学习分析", "AI learning analysis", "Analisis belajar AI"), 19, INK, true));
+        content.addView(space(9));
+        LinearLayout analysisCard = card();
+        analysisCard.setBackground(gradient(Color.rgb(229, 247, 224), Color.rgb(232, 246, 253), 20));
+        analysisCard.addView(text(tr("布迪学习顾问", "Budi Learning Coach", "Budi Pelatih Belajar"), 18, INK, true));
+        analysisCard.addView(text(tr("根据最近问答和错题生成优势、薄弱点与练习建议。", "Uses recent questions and mistakes to find strengths, gaps, and practice needs.", "Menggunakan pertanyaan dan kesalahan terbaru untuk menemukan kelebihan dan kebutuhan latihan."), 12, MUTED, false));
+        analysisCard.addView(space(11));
+        LinearLayout analysisContent = column();
+        String cachedAnalysis = prefs.getString("learning_ai_review", "");
+        if (cachedAnalysis.isEmpty()) {
+            analysisContent.addView(text(tr("点击下方按钮生成本次学习分析。", "Tap below to generate a learning analysis.", "Ketuk tombol di bawah untuk membuat analisis."), 13, MUTED, false));
+        } else {
+            renderLearningAnalysis(analysisContent, cachedAnalysis);
+        }
+        analysisCard.addView(analysisContent); analysisCard.addView(space(12));
+        String analysisLabel = cachedAnalysis.isEmpty()
+            ? tr("生成学习分析", "Generate analysis", "Buat analisis")
+            : tr("重新生成", "Regenerate", "Buat ulang");
+        Button analyze = button(analysisLabel, null);
+        analyze.setEnabled(history.length() > 0);
+        analyze.setOnClickListener(view -> {
+            if (!DeepSeekClient.isConfigured()) {
+                toast(tr("尚未配置 DeepSeek 密钥", "DeepSeek key is not configured", "Kunci DeepSeek belum dikonfigurasi"));
+                return;
+            }
+            analyze.setEnabled(false); analyze.setText(tr("正在分析…", "Analyzing…", "Menganalisis…"));
+            analysisContent.removeAllViews();
+            analysisContent.addView(text(tr("正在阅读近期学习记录，请稍候…", "Reading recent learning activity…", "Membaca aktivitas belajar terbaru…"), 13, MUTED, false));
+            DeepSeekClient.summarizeLearning(
+                LearningHistoryStore.analysisInput(prefs),
+                prefs.getString("mistakes", ""),
+                lang,
+                new DeepSeekClient.Callback() {
+                    @Override public void onSuccess(String answer) {
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed() || !analysisContent.isAttachedToWindow()) return;
+                            prefs.edit().putString("learning_ai_review", answer).apply();
+                            renderLearningAnalysis(analysisContent, answer);
+                            analyze.setEnabled(true); analyze.setText(tr("重新生成", "Regenerate", "Buat ulang"));
+                        });
+                    }
+
+                    @Override public void onError(String message) {
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed() || !analysisContent.isAttachedToWindow()) return;
+                            analysisContent.removeAllViews();
+                            analysisContent.addView(text(tr("分析失败，请稍后重试。", "Analysis failed. Try again later.", "Analisis gagal. Coba lagi nanti.") + "\n" + message, 13, CORAL, false));
+                            analyze.setEnabled(true); analyze.setText(tr("重新生成", "Try again", "Coba lagi"));
+                        });
+                    }
+                });
+        });
+        analysisCard.addView(analyze, new LinearLayout.LayoutParams(-1, dp(52)));
+        analysisCard.addView(space(8));
+        analysisCard.addView(text(tr("隐私提示：生成分析时，近期问题、AI 回答和错题会发送给 DeepSeek。", "Privacy: recent questions, AI answers, and mistakes are sent to DeepSeek when generating an analysis.", "Privasi: pertanyaan, jawaban AI, dan kesalahan terbaru dikirim ke DeepSeek saat membuat analisis."), 11, MUTED, false));
+        content.addView(analysisCard);
+
+        content.addView(text(tr("学科进度", "Subject progress", "Progres mata pelajaran"), 19, INK, true));
+        content.addView(space(9));
         String[] subjects = {
             tr("数学 · 已掌握 3 个知识点", "Math · 3 topics mastered", "Matematika · 3 topik dikuasai"),
             tr("语文 · 尚未学习", "Chinese · Not started", "Bahasa Mandarin · Belum dimulai"),
@@ -1252,6 +2004,43 @@ public class MainActivity extends Activity {
             LinearLayout item = card();
             item.addView(text(subject, 16, INK, true));
             content.addView(item);
+        }
+    }
+
+    private void renderLearningAnalysis(LinearLayout target, String rawJson) {
+        target.removeAllViews();
+        try {
+            String cleaned = rawJson.trim();
+            if (cleaned.startsWith("```")) {
+                cleaned = cleaned.replaceFirst("^```(?:json)?\\s*", "").replaceFirst("\\s*```$", "");
+            }
+            JSONObject analysis = new JSONObject(cleaned);
+            target.addView(text(analysis.optString("summary", tr("本次学习分析已生成。", "Your learning analysis is ready.", "Analisis belajarmu sudah siap.")), 14, INK, false));
+            addAnalysisList(target, tr("🌟 你的优势", "🌟 Strengths", "🌟 Kelebihanmu"), analysis.optJSONArray("strengths"), Color.rgb(51, 139, 73));
+            addAnalysisList(target, tr("🎯 薄弱点", "🎯 Areas to improve", "🎯 Hal yang perlu ditingkatkan"), analysis.optJSONArray("weaknesses"), Color.rgb(218, 113, 53));
+            JSONArray practice = analysis.optJSONArray("practice_questions");
+            if (practice != null && practice.length() > 0) {
+                target.addView(space(12)); target.addView(text(tr("✏️ 建议练习", "✏️ Practice next", "✏️ Latihan berikutnya"), 16, PURPLE, true));
+                for (int index = 0; index < practice.length(); index++) {
+                    JSONObject item = practice.optJSONObject(index);
+                    if (item == null) continue;
+                    target.addView(text((index + 1) + ". " + item.optString("question"), 14, INK, true));
+                    String hint = item.optString("hint");
+                    if (!hint.isEmpty()) target.addView(text(tr("提示：", "Hint: ", "Petunjuk: ") + hint, 12, MUTED, false));
+                    target.addView(space(7));
+                }
+            }
+        } catch (Exception error) {
+            target.addView(text(rawJson, 13, INK, false));
+        }
+    }
+
+    private void addAnalysisList(LinearLayout target, String title, JSONArray items, int color) {
+        if (items == null || items.length() == 0) return;
+        target.addView(space(12)); target.addView(text(title, 16, color, true));
+        for (int index = 0; index < items.length(); index++) {
+            String item = items.optString(index);
+            if (!item.isEmpty()) target.addView(text("• " + item, 13, INK, false));
         }
     }
     private void showMistakes(){LinearLayout content=page(tr("错题本","Mistakes","Soal Salah"),false);String saved=prefs.getString("mistakes","");if(saved.isEmpty()){content.addView(space(60));content.addView(text(tr("还没有错题 🎉","No mistakes yet 🎉","Belum ada soal salah 🎉"),22,INK,true));content.addView(text(tr("完成测验后，答错的题会自动收录在这里。","Wrong quiz answers will appear here.","Jawaban kuis yang salah akan muncul di sini."),14,MUTED,false));}else{for(String question:saved.split("\n")){if(question.isEmpty())continue;LinearLayout c=card();c.addView(text(question,16,INK,true));c.addView(text(tr("勾股定理 · 待复习","Pythagorean theorem · Review needed","Teorema Pythagoras · Perlu ditinjau"),12,Color.rgb(230,112,80),true));content.addView(c);}content.addView(button(tr("清空错题","Clear mistakes","Hapus semua"),v->{prefs.edit().remove("mistakes").apply();showMistakes();}));}}
