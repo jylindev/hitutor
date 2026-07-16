@@ -1,0 +1,86 @@
+WEBVTT
+
+1
+00:00:09.476 --> 00:00:20.956
+Apa kesamaan Euklides, Einstein yang berusia dua belas tahun, dan Presiden AS James Garfield?
+Mereka semua membuat pembuktian yang menarik untuk teorema Pythagoras.
+
+2
+00:00:20.956 --> 00:00:34.717
+Pada segitiga siku-siku, jumlah kuadrat kedua sisi siku-sikunya sama dengan kuadrat sisi miring.
+Dengan kata lain, a² + b² = c².
+
+3
+00:00:34.717 --> 00:00:45.697
+Ini adalah salah satu teorema geometri yang paling mendasar dan berguna dalam praktik,
+mulai dari membangun gedung yang kokoh hingga menentukan koordinat GPS.
+
+4
+00:00:45.697 --> 00:01:04.037
+Teorema ini dinamai Pythagoras, filsuf dan matematikawan Yunani abad keenam SM,
+tetapi sudah dikenal lebih dari seribu tahun sebelumnya. Tablet Babilonia dari 1800 SM mencatat lima belas kelompok angka yang sesuai.
+
+5
+00:01:04.037 --> 00:01:30.639
+Sebagian sejarawan percaya bahwa juru ukur Mesir kuno memakai angka 3, 4, dan 5 untuk membuat sudut siku-siku.
+Tali yang dibagi menjadi dua belas bagian dapat membentuk segitiga 3-4-5, sehingga menghasilkan sudut siku-siku.
+
+6
+00:01:30.639 --> 00:01:49.350
+Catatan matematika India dari 800–600 SM menjelaskan bahwa persegi pada diagonal sebuah persegi
+memiliki luas dua kali persegi semula. Hubungan ini berasal dari teorema Pythagoras.
+
+7
+00:01:49.350 --> 00:02:07.419
+Bagaimana kita tahu bahwa teorema ini berlaku untuk setiap segitiga siku-siku pada bidang,
+bukan sekadar pola yang diamati matematikawan dan juru ukur? Kita dapat membuktikannya dengan logika.
+
+8
+00:02:07.419 --> 00:02:22.132
+Pembuktian klasik yang dikaitkan dengan Pythagoras memakai penyusunan ulang.
+Ambil empat segitiga siku-siku identik dengan sisi a dan b serta sisi miring c.
+
+9
+00:02:22.132 --> 00:02:40.512
+Susun sisi miringnya hingga membentuk persegi seluas c².
+Lalu susun ulang segitiga agar ruang kosong membentuk dua persegi seluas a² dan b².
+
+10
+00:02:40.512 --> 00:02:58.329
+Luas keseluruhan dan luas segitiga tidak berubah.
+Jadi ruang kosong c² pada susunan pertama harus sama dengan a² + b² pada susunan kedua.
+
+11
+00:02:58.329 --> 00:03:19.063
+Pembuktian lain berasal dari Euklides dan ditemukan kembali dua ribu tahun kemudian oleh Einstein pada usia dua belas tahun.
+Segitiga siku-siku dibagi menjadi dua, lalu digunakan perbandingan sisi dari segitiga-segitiga sebangun.
+
+12
+00:03:19.063 --> 00:03:39.333
+Untuk ketiga segitiga sebangun ini, kita dapat menuliskan persamaan sisi-sisinya.
+Kemudian kita susun ulang suku-sukunya.
+
+13
+00:03:39.333 --> 00:03:57.744
+Dengan menjumlahkan kedua persamaan dan menyederhanakannya, diperoleh ab² + ac² = bc²,
+atau a² + b² = c².
+
+14
+00:03:57.744 --> 00:04:10.158
+Ada juga pembuktian yang lebih visual dengan teselasi, yaitu pola geometri berulang.
+Bisakah kamu melihat cara kerjanya? Jeda video jika ingin berpikir sejenak.
+
+15
+00:04:10.158 --> 00:04:28.548
+Inilah jawabannya. Persegi abu-abu gelap adalah a², yang terang adalah b²,
+dan persegi bergaris biru adalah c². Setiap persegi biru memuat tepat satu persegi dari tiap warna abu-abu.
+
+16
+00:04:28.548 --> 00:04:45.536
+Untuk demonstrasi nyata, buat alat putar dengan tiga kotak persegi yang sama dalamnya di sekitar segitiga siku-siku.
+Isi kotak terbesar dengan air lalu putar: airnya akan tepat memenuhi dua kotak yang lebih kecil.
+
+17
+00:04:45.536 --> 00:04:55.345
+Teorema Pythagoras memiliki lebih dari 350 pembuktian, dari yang sangat cerdik hingga yang cukup rumit.
+Bisakah kamu menemukan pembuktian baru?

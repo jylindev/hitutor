@@ -1,0 +1,86 @@
+WEBVTT
+
+1
+00:00:09.476 --> 00:00:20.956
+What do Euclid, twelve-year-old Einstein, and U.S. President James Garfield have in common?
+They all created elegant proofs of the Pythagorean theorem.
+
+2
+00:00:20.956 --> 00:00:34.717
+For a right triangle, the squares of the two legs add up to the square of the hypotenuse.
+In other words, a² + b² = c².
+
+3
+00:00:34.717 --> 00:00:45.697
+It is one of geometry's most fundamental theorems and supports practical work,
+from constructing stable buildings to triangulating GPS coordinates.
+
+4
+00:00:45.697 --> 00:01:04.037
+The theorem is named after Pythagoras, a Greek philosopher and mathematician of the sixth century BCE,
+but it was known over a thousand years earlier. A Babylonian tablet from 1800 BCE lists fifteen matching number sets.
+
+5
+00:01:04.037 --> 00:01:30.639
+Some historians believe ancient Egyptian surveyors used triples such as 3, 4, and 5 to make right angles.
+A rope divided into twelve sections forms a 3-4-5 triangle and therefore a right angle.
+
+6
+00:01:30.639 --> 00:01:49.350
+Early Indian mathematical records from 800–600 BCE explain that a square built on a square's diagonal
+has twice the original area. This relationship follows from the Pythagorean theorem.
+
+7
+00:01:49.350 --> 00:02:07.419
+How do we know the theorem works for every right triangle on a plane,
+rather than being only a pattern noticed by mathematicians and surveyors? We can prove it with logic.
+
+8
+00:02:07.419 --> 00:02:22.132
+A classic proof attributed to Pythagoras uses rearrangement.
+Take four identical right triangles with legs a and b and hypotenuse c.
+
+9
+00:02:22.132 --> 00:02:40.512
+Arrange their hypotenuses to form a square with area c².
+Then rearrange the triangles so the empty spaces form two squares with areas a² and b².
+
+10
+00:02:40.512 --> 00:02:58.329
+The total area and the triangles have not changed.
+So the empty area c² in the first arrangement must equal a² + b² in the second.
+
+11
+00:02:58.329 --> 00:03:19.063
+Another proof comes from Euclid and was rediscovered two thousand years later by twelve-year-old Einstein.
+It divides a right triangle into two and uses the proportional sides of similar triangles.
+
+12
+00:03:19.063 --> 00:03:39.333
+For these three similar triangles, we can write expressions for their sides.
+Then we rearrange the terms.
+
+13
+00:03:39.333 --> 00:03:57.744
+Adding the two equations and simplifying gives ab² + ac² = bc²,
+or a² + b² = c².
+
+14
+00:03:57.744 --> 00:04:10.158
+There is also a more visual proof using tessellation, a repeating geometric pattern.
+Can you see how it works? Pause the video if you want time to think.
+
+15
+00:04:10.158 --> 00:04:28.548
+Here is the answer. The dark gray square is a², the light gray square is b²,
+and the blue-outlined square is c². Each blue square contains exactly one of each gray square.
+
+16
+00:04:28.548 --> 00:04:45.536
+For a physical demonstration, build a rotating display with three equally deep square boxes around a right triangle.
+Fill the largest box with water and rotate it: the water exactly fills the two smaller boxes.
+
+17
+00:04:45.536 --> 00:04:55.345
+The Pythagorean theorem has more than 350 proofs, from remarkably clever to rather obscure.
+Can you come up with a new one?

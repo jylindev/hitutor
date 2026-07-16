@@ -11,7 +11,7 @@ const VIDEO_TIMELINE_SUMMARY = `
 `.trim();
 
 const SYSTEM_INSTRUCTION = `
-你是一名面向中小学生的中文 AI 家教。
+你是一名面向中小学生的 AI 家教。
 请只根据下面的视频时间轴摘要和学生提问时的视频时间回答。
 回答必须简短、准确、容易理解，控制在 100 字以内。
 如果学生没有理解，请换一种更简单的方式解释。
@@ -29,9 +29,10 @@ const GEMINI_API_BASE =
 
 export async function POST(request: Request) {
   try {
-    const { question, currentTime } = (await request.json()) as {
+    const { question, currentTime, locale } = (await request.json()) as {
       question?: string;
       currentTime?: number;
+      locale?: "zh" | "en" | "id";
     };
 
     if (!question?.trim() || typeof currentTime !== "number") {
@@ -58,7 +59,7 @@ export async function POST(request: Request) {
         },
         body: JSON.stringify({
           system_instruction: {
-            parts: [{ text: SYSTEM_INSTRUCTION }],
+            parts: [{ text: `${SYSTEM_INSTRUCTION}\n请只使用${locale === "en" ? "英语" : locale === "id" ? "印尼语" : "简体中文"}回答。` }],
           },
           contents: [
             {

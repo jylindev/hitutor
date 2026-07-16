@@ -1,9 +1,161 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { cloneElement, isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 type Screen = "home" | "learning" | "catalog" | "lesson" | "quiz";
 type Message = { role: "assistant" | "user"; text: string };
+type Locale = "zh" | "en" | "id";
+
+const translations: Record<Exclude<Locale, "zh">, Record<string, string>> = {
+  en: {
+    "小知同学": "Xiaozhi", "小知": "Xiaozhi", "王老师": "Ms. Wang", "Maria 老师": "Ms. Maria", "Aditya 老师": "Mr. Aditya", "陈老师": "Ms. Chen",
+    "印尼马尼拉小学数学一年级": "Indonesia Primary School Grade 1 Math", "印尼马尼拉小学英语一年级": "Indonesia Primary School Grade 1 English",
+    "印尼马尼拉小学科学一年级": "Indonesia Primary School Grade 1 Science", "印尼马尼拉小学语文一年级": "Indonesia Primary School Grade 1 Chinese",
+    "小学一年级数学": "Grade 1 Math", "小学一年级英语": "Grade 1 English", "小学一年级科学": "Grade 1 Science", "小学一年级语文": "Grade 1 Chinese",
+    "物理": "Physics", "化学": "Chemistry", "中文": "Chinese", "山 · 水 · 人": "Mountain · Water · People", "已学习 5 个知识点": "5 topics learned",
+    "勾股定理基本概念": "Pythagorean theorem basics", "直角三角形边长计算": "Calculating right-triangle sides", "勾股数组识别": "Recognizing Pythagorean triples",
+    "勾股定理的逆定理": "Converse of the Pythagorean theorem", "实际场景综合应用": "Real-world applications",
+    "数字与图形": "Numbers and Shapes", "加法与减法": "Addition and Subtraction", "认识长度": "Understanding Length",
+    "字母与发音": "Letters and Pronunciation", "日常问候": "Everyday Greetings", "颜色与数字": "Colors and Numbers", "家庭成员": "Family Members",
+    "认识植物": "Getting to Know Plants", "动物的家": "Animal Homes", "天气变化": "Weather Changes", "我的身体": "My Body",
+    "拼音启蒙": "Pinyin Basics", "看图识字": "Learning Characters with Pictures", "古诗入门": "Classical Poetry Basics", "表达与阅读": "Expression and Reading",
+    "在直角三角形中，两条直角边分别为 3 和 4，斜边长是多少？": "A right triangle has legs of 3 and 4. What is its hypotenuse?",
+    "一个直角三角形的斜边长为 13，一条直角边长为 5，另一条直角边长是多少？": "A right triangle has a hypotenuse of 13 and one leg of 5. How long is the other leg?",
+    "以下哪组数可以作为直角三角形的三边长？": "Which set can be the side lengths of a right triangle?",
+    "根据 a² + b² = c²，3² + 4² = 25。": "Using a² + b² = c², 3² + 4² = 25.", "另一条直角边² = 13² − 5² = 144。": "The other leg² = 13² − 5² = 144.",
+    "验证较短两边的平方和是否等于最长边的平方。": "Check whether the squares of the two shorter sides equal the square of the longest side.",
+    "勾股定理只能用于直角三角形吗？": "Can the Pythagorean theorem only be used with right triangles?", "可以再讲一个例题吗？": "Can you show another example?",
+    "一年级": "Grade 1", "共 4 小节": "4 sections", "已有": "", "已学习 18%": "18% completed", "本节": "This lesson",
+    "语言": "Language", "选择语言": "Choose language", "选择教育分类": "Choose education category", "主导航": "Main navigation", "学习功能": "Learning tools", "AI 学习工具": "AI learning tools",
+    "查看课程目录": "View course outline", "你的浏览器暂不支持视频播放。": "Your browser does not support video playback.", "更多": "More", "发送消息": "Send message", "文": "C",
+    "教材广告示例": "Sample textbook advertisement", "一年级数学教材、积木和算盘": "Grade 1 math books, blocks, and an abacus", "课程": "Course",
+    "当前为功能演示": "Feature demo", "暂不支持实际对话": "Live chat is not available yet", "已积累 26 个小红花": "26 reward flowers collected", "小红花积累": "Reward flowers",
+    "今天也要保持好奇": "Stay curious today",
+    "你好，小知同学": "Hello, Xiaozhi",
+    "选择一种学习方式，开启今天的进步吧。": "Choose a way to learn and make progress today.",
+    "连续学习天数": "day learning streak",
+    "拍照答题": "Snap & Solve", "拍下题目，快速获取解题思路": "Take a photo and get a clear solution",
+    "学习笔记": "Study Notes", "记录重点，构建你的知识体系": "Capture key ideas and build your knowledge",
+    "练习题": "Practice", "专项训练，巩固薄弱知识点": "Target weak areas with focused practice",
+    "学习社区": "Community", "和同学一起讨论、分享进步": "Discuss and share progress with classmates",
+    "首页": "Home", "我的学习": "My Learning", "错题本": "Mistakes", "教育分类": "Education",
+    "成人教育": "Adult Learning", "学生教育": "Student Learning", "成人技能": "Career Skills", "选择学段": "Choose level",
+    "小学": "Primary", "初中": "Junior High", "高中": "Senior High", "大学": "University", "年级": "Grade",
+    "订阅以解锁更多": "Subscribe to unlock more", "为你精选": "Selected for you", "推荐课程": "Recommended Courses", "查看全部": "View all",
+    "数学": "Math", "英语": "English", "科学": "Science", "语文": "Chinese",
+    "老师": "Teacher", "人学习": " learners", "数学启蒙": "Math Basics", "英语启蒙": "English Basics", "科学探索": "Science Discovery", "阅读启蒙": "Reading Basics",
+    "示例广告 · 新学期特惠": "Sample ad · Back-to-school offer", "一年级数学实体教材套装": "Grade 1 Math Learning Kit",
+    "教材、练习册与亲子教具一次配齐，让知识看得见、摸得着。": "Textbooks, workbooks and hands-on learning tools in one kit.",
+    "立即选购": "Shop now", "限时体验价": "Limited offer", "包邮到家": "Free delivery",
+    "学习成长档案": "Learning Profile", "了解你的知识掌握情况，继续保持进步。": "See what you have mastered and keep improving.",
+    "数据更新于今天": "Updated today", "当前综合评分": "Overall grade", "表现优秀": "Excellent performance",
+    "本周完成 4 个知识点，继续保持！": "You completed 4 topics this week—keep it up!", "等级分布": "Grade scale",
+    "根据知识掌握度综合评定": "Based on overall mastery", "综合得分": "Overall score", "个学科": " subjects", "学科掌握情况": "Subject Mastery",
+    "知识点状态会根据你的学习和测试结果更新": "Topic status updates as you learn and take quizzes.", "已学习": "Learned", "个知识点": " topics",
+    "暂无学习记录": "No learning history", "已掌握": "Mastered", "待掌握": "To master", "前往复习": "Review", "还未学习": "Not started",
+    "开始第一节课程，点亮你的知识地图。": "Start your first lesson and light up your knowledge map.", "前往学习": "Start learning",
+    "一年级课程": "Grade 1 Courses", "一年级精品课": "Grade 1 Premium Course", "课程目录": "Course Outline", "循序渐进学习": "Learn step by step",
+    "完成当前课程后，观看广告即可继续解锁后续内容。": "Complete this lesson and watch an ad to unlock more.", "知识点": "Topic",
+    "可免费观看": "Free to watch", "订阅专享": "Subscribers only", "分钟": " min", "配套练习": "Practice included", "尚未解锁": "Locked",
+    "本节内容已锁定": "This lesson is locked", "看广告解锁": "Watch ad to unlock", "开始学习": "Start lesson",
+    "收藏": "Save", "分享": "Share", "课程简介": "Overview", "学习资料": "Resources", "本节你将学会": "In this lesson you will learn",
+    "理解勾股定理的基本概念与几何意义": "Understand the Pythagorean theorem and its geometric meaning",
+    "掌握勾股定理的计算方法": "Use the Pythagorean theorem in calculations", "能够运用定理解决简单的实际问题": "Apply the theorem to simple real-world problems",
+    "随时为你答疑": "Here whenever you need help", "你可以边看视频边提问": "Ask questions while watching",
+    "输入你的问题…": "Type your question…", "AI 回答仅供参考，请结合课程内容判断": "AI answers are for reference; check them against the lesson.",
+    "课后小测": "Lesson Quiz", "勾股定理知识检测": "Pythagorean Theorem Check", "通过 3 道题，看看你掌握得怎么样": "Answer 3 questions to check your mastery",
+    "退出测试": "Exit quiz", "第": "Question ", "题": "", "单选题": "Single choice", "请选择一个答案": "Choose an answer",
+    "已选择答案，可进入下一题": "Answer selected", "下一题": "Next", "提交答案": "Submit", "测试完成": "Quiz complete",
+    "太棒了，全部答对！": "Perfect—all correct!", "掌握得不错，继续加油！": "Great work—keep going!", "再复习一下，你会进步的！": "Review once more and you will improve!",
+    "分": " points", "答对": "Correct", "答错": "Wrong", "总题数": "Total", "再测一次": "Try again", "返回首页": "Back home",
+    "本节已学完": "Lesson complete", "要来检验一下学习成果吗？": "Ready to check what you learned?", "3 道精选题目，预计用时 2 分钟。": "3 questions, about 2 minutes.",
+    "完成后即可查看你的掌握情况。": "See your mastery when you finish.", "开始测试": "Start quiz", "暂时不用，继续学习": "Not now, keep learning",
+    "Tutor 小助手": "Tutor Assistant", "在线": "Online", "我是 Tutor 小助手。今天想学习什么内容？我会一直在这里陪你。": "I'm your Tutor Assistant. What would you like to learn today?",
+    "当前为功能演示，暂不支持实际对话。": "This demo assistant does not support live chat yet.", "打开 Tutor 小助手": "Open Tutor Assistant", "关闭": "Close", "搜索": "Search",
+    "勾股定理": "Pythagorean Theorem", "直角三角形": "right triangle", "斜边": "hypotenuse", "一条直角边": "one leg", "另一条直角边": "the other leg",
+  },
+  id: {
+    "小知同学": "Xiaozhi", "小知": "Xiaozhi", "王老师": "Bu Wang", "Maria 老师": "Bu Maria", "Aditya 老师": "Pak Aditya", "陈老师": "Bu Chen",
+    "印尼马尼拉小学数学一年级": "Matematika Kelas 1 SD Indonesia", "印尼马尼拉小学英语一年级": "Bahasa Inggris Kelas 1 SD Indonesia",
+    "印尼马尼拉小学科学一年级": "Sains Kelas 1 SD Indonesia", "印尼马尼拉小学语文一年级": "Bahasa Mandarin Kelas 1 SD Indonesia",
+    "小学一年级数学": "Matematika Kelas 1 SD", "小学一年级英语": "Bahasa Inggris Kelas 1 SD", "小学一年级科学": "Sains Kelas 1 SD", "小学一年级语文": "Bahasa Mandarin Kelas 1 SD",
+    "物理": "Fisika", "化学": "Kimia", "中文": "Bahasa Mandarin", "山 · 水 · 人": "Gunung · Air · Manusia", "已学习 5 个知识点": "5 topik dipelajari",
+    "勾股定理基本概念": "Dasar teorema Pythagoras", "直角三角形边长计算": "Menghitung sisi segitiga siku-siku", "勾股数组识别": "Mengenali tripel Pythagoras",
+    "勾股定理的逆定理": "Kebalikan teorema Pythagoras", "实际场景综合应用": "Penerapan dalam kehidupan nyata",
+    "数字与图形": "Angka dan Bentuk", "加法与减法": "Penjumlahan dan Pengurangan", "认识长度": "Mengenal Panjang",
+    "字母与发音": "Huruf dan Pelafalan", "日常问候": "Salam Sehari-hari", "颜色与数字": "Warna dan Angka", "家庭成员": "Anggota Keluarga",
+    "认识植物": "Mengenal Tumbuhan", "动物的家": "Habitat Hewan", "天气变化": "Perubahan Cuaca", "我的身体": "Tubuhku",
+    "拼音启蒙": "Dasar Pinyin", "看图识字": "Mengenal Hanzi lewat Gambar", "古诗入门": "Dasar Puisi Klasik", "表达与阅读": "Ekspresi dan Membaca",
+    "在直角三角形中，两条直角边分别为 3 和 4，斜边长是多少？": "Segitiga siku-siku memiliki sisi 3 dan 4. Berapa panjang sisi miringnya?",
+    "一个直角三角形的斜边长为 13，一条直角边长为 5，另一条直角边长是多少？": "Sisi miring segitiga siku-siku adalah 13 dan satu sisinya 5. Berapa sisi lainnya?",
+    "以下哪组数可以作为直角三角形的三边长？": "Kelompok angka mana yang dapat menjadi sisi segitiga siku-siku?",
+    "根据 a² + b² = c²，3² + 4² = 25。": "Dengan a² + b² = c², 3² + 4² = 25.", "另一条直角边² = 13² − 5² = 144。": "Sisi lainnya² = 13² − 5² = 144.",
+    "验证较短两边的平方和是否等于最长边的平方。": "Periksa apakah jumlah kuadrat dua sisi pendek sama dengan kuadrat sisi terpanjang.",
+    "勾股定理只能用于直角三角形吗？": "Apakah teorema Pythagoras hanya berlaku pada segitiga siku-siku?", "可以再讲一个例题吗？": "Bisakah berikan contoh lain?",
+    "一年级": "Kelas 1", "共 4 小节": "4 bagian", "已有": "", "已学习 18%": "18% selesai", "本节": "Pelajaran ini",
+    "语言": "Bahasa", "选择语言": "Pilih bahasa", "选择教育分类": "Pilih kategori pendidikan", "主导航": "Navigasi utama", "学习功能": "Fitur belajar", "AI 学习工具": "Fitur belajar AI",
+    "查看课程目录": "Lihat daftar pelajaran", "你的浏览器暂不支持视频播放。": "Browser Anda tidak mendukung pemutaran video.", "更多": "Lainnya", "发送消息": "Kirim pesan", "文": "M",
+    "教材广告示例": "Contoh iklan buku", "一年级数学教材、积木和算盘": "Buku matematika kelas 1, balok, dan sempoa", "课程": "Kursus",
+    "当前为功能演示": "Demo fitur", "暂不支持实际对话": "Percakapan langsung belum tersedia", "已积累 26 个小红花": "26 bunga penghargaan terkumpul", "小红花积累": "Bunga penghargaan",
+    "今天也要保持好奇": "Tetaplah ingin tahu hari ini", "你好，小知同学": "Halo, Xiaozhi",
+    "选择一种学习方式，开启今天的进步吧。": "Pilih cara belajar dan mulailah berkembang hari ini.", "连续学习天数": "hari belajar berturut-turut",
+    "拍照答题": "Foto & Jawab", "拍下题目，快速获取解题思路": "Foto soal dan dapatkan langkah penyelesaian",
+    "学习笔记": "Catatan Belajar", "记录重点，构建你的知识体系": "Catat poin penting dan bangun pengetahuanmu",
+    "练习题": "Latihan", "专项训练，巩固薄弱知识点": "Latih bagian yang masih lemah", "学习社区": "Komunitas Belajar",
+    "和同学一起讨论、分享进步": "Diskusi dan berbagi kemajuan bersama teman",
+    "首页": "Beranda", "我的学习": "Belajar Saya", "错题本": "Buku Kesalahan", "教育分类": "Kategori Pendidikan",
+    "成人教育": "Pendidikan Dewasa", "学生教育": "Pendidikan Siswa", "成人技能": "Keahlian Dewasa", "选择学段": "Pilih jenjang",
+    "小学": "SD", "初中": "SMP", "高中": "SMA", "大学": "Universitas", "年级": "Kelas",
+    "订阅以解锁更多": "Berlangganan untuk membuka lebih banyak", "为你精选": "Pilihan untukmu", "推荐课程": "Kursus Rekomendasi", "查看全部": "Lihat semua",
+    "数学": "Matematika", "英语": "Bahasa Inggris", "科学": "Sains", "语文": "Bahasa Mandarin", "老师": "Guru", "人学习": " pelajar",
+    "数学启蒙": "Dasar Matematika", "英语启蒙": "Dasar Bahasa Inggris", "科学探索": "Eksplorasi Sains", "阅读启蒙": "Dasar Membaca",
+    "示例广告 · 新学期特惠": "Contoh iklan · Promo semester baru", "一年级数学实体教材套装": "Paket Matematika Kelas 1",
+    "教材、练习册与亲子教具一次配齐，让知识看得见、摸得着。": "Buku, lembar latihan, dan alat belajar dalam satu paket.", "立即选购": "Beli sekarang", "限时体验价": "Harga promo", "包邮到家": "Gratis ongkir",
+    "学习成长档案": "Profil Perkembangan", "了解你的知识掌握情况，继续保持进步。": "Lihat penguasaanmu dan terus berkembang.", "数据更新于今天": "Diperbarui hari ini",
+    "当前综合评分": "Nilai keseluruhan", "表现优秀": "Hasil sangat baik", "本周完成 4 个知识点，继续保持！": "Kamu menyelesaikan 4 topik minggu ini—lanjutkan!",
+    "等级分布": "Skala nilai", "根据知识掌握度综合评定": "Berdasarkan penguasaan keseluruhan", "综合得分": "Skor keseluruhan", "个学科": " mata pelajaran",
+    "学科掌握情况": "Penguasaan Mata Pelajaran", "知识点状态会根据你的学习和测试结果更新": "Status topik diperbarui dari pembelajaran dan kuis.",
+    "已学习": "Dipelajari", "个知识点": " topik", "暂无学习记录": "Belum ada riwayat", "已掌握": "Dikuasai", "待掌握": "Perlu dikuasai", "前往复习": "Tinjau",
+    "还未学习": "Belum dimulai", "开始第一节课程，点亮你的知识地图。": "Mulai pelajaran pertama dan bangun peta pengetahuanmu.", "前往学习": "Mulai belajar",
+    "一年级课程": "Kursus Kelas 1", "一年级精品课": "Kursus Unggulan Kelas 1", "课程目录": "Daftar Pelajaran", "循序渐进学习": "Belajar langkah demi langkah",
+    "完成当前课程后，观看广告即可继续解锁后续内容。": "Selesaikan pelajaran dan tonton iklan untuk membuka materi berikutnya.", "知识点": "Topik",
+    "可免费观看": "Gratis ditonton", "订阅专享": "Khusus pelanggan", "分钟": " menit", "配套练习": "Dengan latihan", "尚未解锁": "Terkunci",
+    "本节内容已锁定": "Pelajaran ini terkunci", "看广告解锁": "Tonton iklan", "开始学习": "Mulai pelajaran", "收藏": "Simpan", "分享": "Bagikan",
+    "课程简介": "Ringkasan", "学习资料": "Materi", "本节你将学会": "Dalam pelajaran ini kamu akan belajar",
+    "理解勾股定理的基本概念与几何意义": "Memahami teorema Pythagoras dan makna geometrisnya", "掌握勾股定理的计算方法": "Menggunakan teorema Pythagoras dalam perhitungan",
+    "能够运用定理解决简单的实际问题": "Menerapkan teorema pada masalah sederhana", "随时为你答疑": "Siap membantu kapan saja", "你可以边看视频边提问": "Ajukan pertanyaan sambil menonton",
+    "输入你的问题…": "Ketik pertanyaanmu…", "AI 回答仅供参考，请结合课程内容判断": "Jawaban AI hanya referensi; cocokkan dengan materi.",
+    "课后小测": "Kuis Pelajaran", "勾股定理知识检测": "Tes Teorema Pythagoras", "通过 3 道题，看看你掌握得怎么样": "Jawab 3 soal untuk mengukur pemahamanmu", "退出测试": "Keluar kuis",
+    "第": "Soal ", "题": "", "单选题": "Pilihan tunggal", "请选择一个答案": "Pilih satu jawaban", "已选择答案，可进入下一题": "Jawaban dipilih", "下一题": "Berikutnya", "提交答案": "Kirim",
+    "测试完成": "Kuis selesai", "太棒了，全部答对！": "Hebat, semuanya benar!", "掌握得不错，继续加油！": "Bagus, teruskan!", "再复习一下，你会进步的！": "Tinjau lagi dan kamu akan berkembang!",
+    "分": " poin", "答对": "Benar", "答错": "Salah", "总题数": "Total", "再测一次": "Coba lagi", "返回首页": "Kembali ke beranda",
+    "本节已学完": "Pelajaran selesai", "要来检验一下学习成果吗？": "Siap menguji hasil belajarmu?", "3 道精选题目，预计用时 2 分钟。": "3 soal, sekitar 2 menit.",
+    "完成后即可查看你的掌握情况。": "Lihat penguasaanmu setelah selesai.", "开始测试": "Mulai kuis", "暂时不用，继续学习": "Nanti saja, lanjut belajar",
+    "Tutor 小助手": "Asisten Tutor", "在线": "Online", "我是 Tutor 小助手。今天想学习什么内容？我会一直在这里陪你。": "Saya Asisten Tutor. Apa yang ingin kamu pelajari hari ini?",
+    "当前为功能演示，暂不支持实际对话。": "Asisten demo ini belum mendukung percakapan langsung.", "打开 Tutor 小助手": "Buka Asisten Tutor", "关闭": "Tutup", "搜索": "Cari",
+    "勾股定理": "Teorema Pythagoras", "直角三角形": "segitiga siku-siku", "斜边": "sisi miring", "一条直角边": "satu sisi siku-siku", "另一条直角边": "sisi siku-siku lainnya",
+  },
+};
+
+function translateText(text: string, locale: Locale) {
+  if (locale === "zh") return text;
+  return Object.entries(translations[locale])
+    .sort(([a], [b]) => b.length - a.length)
+    .reduce((result, [source, target]) => result.replaceAll(source, target), text);
+}
+
+function localizeNode(node: ReactNode, locale: Locale): ReactNode {
+  if (typeof node === "string") return translateText(node, locale);
+  if (Array.isArray(node)) return node.map((child) => localizeNode(child, locale));
+  if (!isValidElement(node)) return node;
+  const props = node.props as Record<string, unknown>;
+  const localizedProps: Record<string, unknown> = {};
+  for (const key of ["aria-label", "placeholder", "title", "alt"]) {
+    if (typeof props[key] === "string") localizedProps[key] = translateText(props[key] as string, locale);
+  }
+  if ("children" in props) localizedProps.children = localizeNode(props.children as ReactNode, locale);
+  return cloneElement(node, localizedProps);
+}
 
 const featureCards = [
   { icon: "▣", title: "拍照答题", desc: "拍下题目，快速获取解题思路", tone: "cyan" },
@@ -51,8 +203,8 @@ const subjects = [
   { name: "化学", icon: "⌬", tone: "chemistry", learned: false },
 ];
 
-function TextbookBanner({ compact = false }: { compact?: boolean }) {
-  return (
+function TextbookBanner({ compact = false, locale = "zh" }: { compact?: boolean; locale?: Locale }) {
+  return localizeNode((
     <aside className={`textbook-ad ${compact ? "compact" : ""}`} aria-label="教材广告示例">
       <img src="/textbook-banner.png" alt="一年级数学教材、积木和算盘" />
       <div className="ad-copy">
@@ -63,10 +215,11 @@ function TextbookBanner({ compact = false }: { compact?: boolean }) {
       </div>
       <div className="ad-price"><small>限时体验价</small><strong>¥ 89</strong><span>包邮到家</span></div>
     </aside>
-  );
+  ), locale);
 }
 
 export default function Home() {
+  const [locale, setLocale] = useState<Locale>("zh");
   const [screen, setScreen] = useState<Screen>("home");
   const [selectedCourse, setSelectedCourse] = useState(courses[0]);
   const [floatingTutorOpen, setFloatingTutorOpen] = useState(false);
@@ -85,6 +238,23 @@ export default function Home() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const educationMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const savedLocale = window.localStorage.getItem("hitutor-locale") as Locale | null;
+    if (savedLocale === "zh" || savedLocale === "en" || savedLocale === "id") setLocale(savedLocale);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = locale === "zh" ? "zh-CN" : locale;
+    document.title = locale === "zh" ? "HiTutor · 智能学习空间" : locale === "en" ? "HiTutor · Smart Learning Space" : "HiTutor · Ruang Belajar Cerdas";
+    window.localStorage.setItem("hitutor-locale", locale);
+    const tracks = videoRef.current?.textTracks;
+    if (tracks) {
+      for (let index = 0; index < tracks.length; index += 1) {
+        tracks[index].mode = tracks[index].language === (locale === "zh" ? "zh-CN" : locale) ? "showing" : "disabled";
+      }
+    }
+  }, [locale]);
 
   useEffect(() => chatEndRef.current?.scrollIntoView({ behavior: "smooth" }), [messages]);
 
@@ -130,6 +300,7 @@ export default function Home() {
         body: JSON.stringify({
           question: text,
           currentTime: videoRef.current?.currentTime ?? 0,
+          locale,
         }),
       });
       const data = (await response.json()) as { answer?: string; error?: string };
@@ -188,7 +359,7 @@ export default function Home() {
     setSchoolBranch(null);
   };
 
-  return (
+  return localizeNode((
     <main className="app-shell">
       <header className="topbar">
         <button className="brand" onClick={goHome} aria-label="返回首页">
@@ -203,14 +374,10 @@ export default function Home() {
         <div className="header-actions">
           <label className="language-select">
             <span className="sr-only">选择语言</span>
-            <select defaultValue="zh" aria-label="语言">
+            <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)} aria-label="语言">
               <option value="zh">中文</option>
               <option value="en">English</option>
               <option value="id">Bahasa Indonesia</option>
-              <option value="th">ไทย</option>
-              <option value="vi">Tiếng Việt</option>
-              <option value="ms">Bahasa Melayu</option>
-              <option value="sw">Kiswahili</option>
             </select>
           </label>
           <div className="education-picker" ref={educationMenuRef}>
@@ -290,7 +457,7 @@ export default function Home() {
             ))}
           </section>
 
-          <TextbookBanner />
+          <TextbookBanner locale={locale} />
 
           <section className="course-section">
             <div className="section-heading">
@@ -417,8 +584,11 @@ export default function Home() {
                   playsInline
                   preload="metadata"
                   onLoadedMetadata={(event) => {
-                    const subtitleTrack = event.currentTarget.textTracks[0];
-                    if (subtitleTrack) subtitleTrack.mode = "showing";
+                    const tracks = event.currentTarget.textTracks;
+                    const language = locale === "zh" ? "zh-CN" : locale;
+                    for (let index = 0; index < tracks.length; index += 1) {
+                      tracks[index].mode = tracks[index].language === language ? "showing" : "disabled";
+                    }
                   }}
                   onEnded={() => setShowPrompt(true)}
                 >
@@ -429,6 +599,8 @@ export default function Home() {
                     label="中文字幕"
                     default
                   />
+                  <track src="/videos/pythagorean-theorem.en.vtt" kind="subtitles" srcLang="en" label="English" />
+                  <track src="/videos/pythagorean-theorem.id.vtt" kind="subtitles" srcLang="id" label="Bahasa Indonesia" />
                   你的浏览器暂不支持视频播放。
                 </video>
               </div>
@@ -436,7 +608,7 @@ export default function Home() {
                 <div><span className="topic-pill">{selectedCourse.subject} · 一年级</span><h1>{selectedCourse.title}｜{(knowledgeBySubject[selectedCourse.subject] ?? knowledgeBySubject.数学)[0]}</h1><p>{selectedCourse.teacher} · 共 4 小节 · 已有 3,240 人学习</p></div>
                 <div className="detail-actions"><button>♡ 收藏</button><button>↗ 分享</button></div>
               </div>
-              <TextbookBanner compact />
+              <TextbookBanner compact locale={locale} />
               <div className="lesson-tabs"><button className="active">课程简介</button><button>课程目录</button><button>学习资料</button></div>
               <div className="intro-copy"><h3>本节你将学会</h3><div><span>1</span>理解勾股定理的基本概念与几何意义</div><div><span>2</span>掌握勾股定理的计算方法</div><div><span>3</span>能够运用定理解决简单的实际问题</div></div>
             </section>
@@ -528,5 +700,5 @@ export default function Home() {
         </div>
       )}
     </main>
-  );
+  ), locale);
 }
